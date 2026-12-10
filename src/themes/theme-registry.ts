@@ -15,13 +15,17 @@ import {
   resolve,
   sep
 } from "node:path";
+import type { ThemePageDefaults } from "@tidaltolabs/markdown-document/config";
 import {
-  themeManifestSchema,
-  type ThemeManifest,
-  type ThemePageDefaults
-} from "@tidaltolabs/markdown-document/config";
+  MAXIMUM_DOCX_FONT_TOTAL_SOURCE_BYTES,
+  docxThemeManifestSchema,
+  type DocxThemeManifest
+} from "@tidaltolabs/markdown-docx/config";
+import type { DocxFontSource } from "@tidaltolabs/markdown-docx/engine";
 import { resolveThemeLayers } from "@tidaltolabs/markdown-themes-engine";
 import { readThemeCss } from "@tidaltolabs/markdown-themes-engine/node";
+
+export type ThemeManifest = DocxThemeManifest;
 
 const require = createRequire(import.meta.url);
 
@@ -220,7 +224,7 @@ async function readThemeRecord(
   if (source === "local" && raw.bundled === undefined) {
     raw.bundled = false;
   }
-  const manifest = themeManifestSchema.parse(raw);
+  const manifest = docxThemeManifestSchema.parse(raw);
   if (manifest.id !== id) {
     throw new Error("主题目录名必须与主题 ID 一致");
   }
@@ -386,6 +390,50 @@ export class ThemeRegistry {
       summary: toSummary(rec),
       css: combinedCss
     };
+  }
+
+  async getThemeRecord(themeId?: string): Promise<ThemeRecord> {
+    const id = (themeId ?? "").trim() || this.defaultThemeId;
+    const records = await this.ensureRecords();
+    const rec = records.find((item) => item.manifest.id === id);
+    if (!rec) {
+      throw new UnsupportedThemeError(id);
+    }
+    return rec;
+  }
+
+  /** 读取主题 manifest 声明的嵌入式 DOCX 字体资源（仅限字体扩展名且限制总字节数） */
+  async getDocxFonts(themeId?: string): Promise<DocxFontSource[]> {
+    const rec = await this.getThemeRecord(themeId);
+    const faces = rec.manifest.docxFonts?.faces ?? [];
+    if (faces.length === 0) {
+      return [];
+    }
+    const SHARED_SCHEME = "theme-shared:";
+    const fonts = await Promise.all(
+      faces.map(async (face) => {
+        const isShared = face.source.startsWith(SHARED_SCHEME);
+        if (isShared && rec.source !== "bundled") {
+          throw new ThemeAssetForbiddenError("本地主题禁止引用内置共享字体资产");
+        }
+        const asset = await this.readAsset(
+          isShared ? SHARED_THEME_ASSET_ID : rec.manifest.id,
+          isShared ? face.source.slice(SHARED_SCHEME.length) : face.source
+        );
+        if (!asset || !asset.contentType.startsWith("font/")) {
+          throw new ThemeAssetNotFoundError(`DOCX 字体资源无效或缺失：${face.source}`);
+        }
+        return {
+          ...face,
+          content: new Uint8Array(asset.content)
+        };
+      })
+    );
+    const totalBytes = fonts.reduce((sum, f) => sum + f.content.byteLength, 0);
+    if (totalBytes > MAXIMUM_DOCX_FONT_TOTAL_SOURCE_BYTES) {
+      throw new ThemeAssetForbiddenError("DOCX 嵌入式字体资源总大小超出限制");
+    }
+    return fonts;
   }
 
   /** 安全读取内置共享资产（`themeId = "_shared"`）或具体主题目录内的静态字体/图片资产 */

@@ -54,7 +54,7 @@ const port = await allocateFreePort();
 const apiKey = "smoke-key-2026";
 const baseUrl = `http://127.0.0.1:${port}`;
 
-const child = spawn(process.execPath, ["dist/index.js"], {
+const child = spawn(process.execPath, ["dist/cli.js"], {
   cwd: rootDir,
   env: {
     ...process.env,
@@ -80,7 +80,15 @@ try {
   const unauthResp = await fetch(`${baseUrl}/api/v1/themes`);
   assert.equal(unauthResp.status, 401, "未携 Key 请求必须返回 401");
 
-  // 2. 主题目录校验
+  // 2. 能力清单与主题目录校验
+  const capResp = await fetch(`${baseUrl}/api/v1/capabilities`, {
+    headers: { Authorization: `Bearer ${apiKey}` }
+  });
+  assert.equal(capResp.status, 200);
+  const caps = await capResp.json();
+  assert.ok(Array.isArray(caps.formats) && caps.formats.includes("docx"), "应注册 docx 格式处理器");
+  assert.ok(caps.docx && typeof caps.docx.status === "string", "capabilities 应返回 docx 运行时状态");
+
   const themesResp = await fetch(`${baseUrl}/api/v1/themes`, {
     headers: { Authorization: `Bearer ${apiKey}` }
   });
@@ -101,6 +109,8 @@ try {
     })
   });
   assert.equal(syncResp.status, 200);
+  assert.equal(syncResp.headers.get("x-echarts-error-count"), "0");
+  assert.equal(syncResp.headers.get("x-mermaid-error-count"), "0");
   const syncPdf = Buffer.from(await syncResp.arrayBuffer());
   assert.equal(syncPdf.subarray(0, 5).toString("ascii"), "%PDF-");
 

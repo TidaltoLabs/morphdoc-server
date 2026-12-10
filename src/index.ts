@@ -1,44 +1,59 @@
 /**
- * MorphDoc 无头服务启动入口：
- * 解析环境变量、启动 HTTP 监听并预热 Playwright Chromium，支持优雅停机信号处理。
+ * `@tidaltolabs/morphdoc-server` 库模式入口：
+ * 导出无头服务工厂、配置加载器、渲染服务、异步任务协调器与存储端口类型，
+ * 供嵌入式调试与测试编排直接编程式调用（无自动监听端口副作用）。
  */
-import { loadConfig } from "./config.js";
-import { createMorphdocServer } from "./server.js";
-
-const config = loadConfig();
-const { app, pool } = createMorphdocServer({
-  config,
-  logger: true
-});
-
-let shuttingDown = false;
-async function shutdown(signal: string): Promise<void> {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  app.log.info({ signal }, "收到退出信号，开始优雅关闭 morphdoc-server");
-  try {
-    await app.close();
-  } catch (err) {
-    app.log.error({ err }, "优雅关闭 morphdoc-server 异常");
-  }
-  process.exit(0);
-}
-
-process.on("SIGINT", () => void shutdown("SIGINT"));
-process.on("SIGTERM", () => void shutdown("SIGTERM"));
-
-try {
-  await app.listen({ host: config.host, port: config.port });
-  app.log.info(
-    { host: config.host, port: config.port, concurrency: config.pdfConcurrency },
-    "morphdoc-server HTTP 服务已启动"
-  );
-  // 异步预热 Chromium 实例以加速首笔渲染请求
-  void pool.ensureStarted().catch((err) => {
-    app.log.warn({ err }, "Chromium 后台预热失败，将在首笔渲染请求时重试");
-  });
-} catch (err) {
-  app.log.error({ err }, "morphdoc-server 启动失败");
-  await pool.close().catch(() => undefined);
-  process.exit(1);
-}
+export {
+  loadConfig,
+  parseRemoteImageAllowlist,
+  type RemoteImageAllowlist,
+  type ServiceConfig
+} from "./config.js";
+export {
+  createMorphdocServer,
+  type CreatedServer,
+  type ServerDependencies
+} from "./server.js";
+export {
+  RenderService,
+  InvalidRenderParamsError,
+  PayloadTooLargeError,
+  RenderTimeoutError,
+  renderRequestSchema,
+  type RenderDocumentInput,
+  type RenderServiceDependencies
+} from "./formats/render-service.js";
+export {
+  DocxService,
+  DocxRuntimeUnavailableError,
+  type DocxServiceDependencies
+} from "./formats/docx-service.js";
+export {
+  OutputFormatRegistry,
+  UnsupportedFormatError,
+  type OutputArtifact,
+  type OutputFormatHandler,
+  type PreparedDocument,
+  type RenderStage
+} from "./formats/output-format.js";
+export {
+  AsyncJobCoordinator,
+  JobArtifactGoneError,
+  JobArtifactNotReadyError,
+  JobNotFoundError,
+  type CreateJobInput
+} from "./jobs/job-coordinator.js";
+export { BrowserPool, type BrowserPoolState } from "./runtime/browser-pool.js";
+export { ConcurrencyGate, QueueFullError } from "./runtime/concurrency-gate.js";
+export {
+  ThemeRegistry,
+  ThemeAssetForbiddenError,
+  ThemeAssetNotFoundError,
+  UnsupportedThemeError,
+  type ResolvedThemeBundle,
+  type ThemeRecord,
+  type ThemeSummary
+} from "./themes/theme-registry.js";
+export type { JobStore, RenderJobRecord, JobStatus } from "./ports/job-store.js";
+export type { ArtifactStore, StoredArtifactEntry } from "./ports/artifact-store.js";
+export type { JobEventBus, JobProgressEvent } from "./ports/event-bus.js";

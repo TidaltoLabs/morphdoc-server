@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ServiceConfig } from "../config.js";
+import { DocxRuntimeUnavailableError } from "../formats/docx-service.js";
 import type { RenderStage } from "../formats/output-format.js";
 import {
   InvalidRenderParamsError,
@@ -22,7 +23,7 @@ import { QueueFullError, type ConcurrencyGate } from "../runtime/concurrency-gat
 import type { ThemeRegistry } from "../themes/theme-registry.js";
 
 export const createJobRequestSchema = renderRequestSchema.extend({
-  format: z.enum(["pdf", "preview-html"]).default("pdf"),
+  format: z.enum(["pdf", "preview-html", "docx"]).default("pdf"),
   consumeOnce: z.boolean().default(false),
   ttlMs: z.number().int().min(5_000).max(86_400_000).optional()
 });
@@ -192,7 +193,7 @@ export class AsyncJobCoordinator {
   private async runJob(
     jobId: string,
     rawBody: unknown,
-    format: "pdf" | "preview-html",
+    format: "pdf" | "preview-html" | "docx",
     ttlMs: number,
     outerController: AbortController
   ): Promise<void> {
@@ -274,7 +275,7 @@ export class AsyncJobCoordinator {
         queuePosition: undefined
       });
 
-      const target = format === "pdf" ? "pdf" : "preview";
+      const target = format === "pdf" ? "pdf" : format === "docx" ? "docx" : "preview";
       const prepared = await this.deps.renderService.prepareDocument(
         rawBody,
         target,
@@ -379,7 +380,9 @@ export class AsyncJobCoordinator {
               ? "BAD_REQUEST"
               : error instanceof PayloadTooLargeError
                 ? "PAYLOAD_TOO_LARGE"
-                : "RENDER_FAILED";
+                : error instanceof DocxRuntimeUnavailableError
+                  ? error.code
+                  : "RENDER_FAILED";
         await emitStage("failed", "failed", {
           finishedAt: finishIso,
           queuePosition: undefined,

@@ -25,6 +25,7 @@ import type { BrowserPool } from "../runtime/browser-pool.js";
 import type { ConcurrencyGate } from "../runtime/concurrency-gate.js";
 import type { createImageResolver } from "../security/image-resolver.js";
 import type { ThemeRegistry } from "../themes/theme-registry.js";
+import type { DocxService } from "./docx-service.js";
 import {
   OutputFormatRegistry,
   type FormatExecutionContext,
@@ -53,7 +54,8 @@ export const renderRequestSchema = shorthandRenderOptionsSchema.extend({
   breaks: z.boolean().optional(),
   enableBlockStyler: z.boolean().optional(),
   echartsAutoPolish: z.boolean().optional(),
-  mermaidAutoFallback: z.boolean().optional()
+  mermaidAutoFallback: z.boolean().optional(),
+  extraCss: z.string().max(512 * 1024).optional()
 });
 
 export type RenderDocumentInput = z.infer<typeof renderRequestSchema>;
@@ -86,12 +88,12 @@ export class InvalidRenderParamsError extends Error {
 export function resolveSafeFileName(
   preferred: string | undefined,
   title: string | undefined,
-  ext: "pdf" | "html"
+  ext: "pdf" | "html" | "docx"
 ): string {
   const raw = (preferred || title || "morphdoc-document")
     .trim()
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_")
-    .replace(/\.(?:md|markdown|pdf|html)$/i, "")
+    .replace(/\.(?:md|markdown|pdf|html|docx)$/i, "")
     .replace(/[.\s]+$/g, "");
   return `${raw || "document"}.${ext}`;
 }
@@ -102,6 +104,7 @@ export interface RenderServiceDependencies {
   imageResolver: ReturnType<typeof createImageResolver>;
   gate: ConcurrencyGate;
   pool: BrowserPool;
+  docxService?: DocxService | undefined;
 }
 
 export class RenderService {
@@ -116,12 +119,19 @@ export class RenderService {
       format: "preview-html",
       execute: (prepared, ctx) => this.executePreviewHtml(prepared, ctx)
     });
+    if (deps.docxService) {
+      const docxService = deps.docxService;
+      this.formats.register({
+        format: "docx",
+        execute: (prepared, ctx) => docxService.execute(prepared, ctx)
+      });
+    }
   }
 
   /** 对同步或异步请求执行统一输入解析、文档渲染、资源预检与配置归一化 */
   async prepareDocument(
     rawInput: unknown,
-    target: "pdf" | "preview",
+    target: "pdf" | "preview" | "docx",
     onStage?: (stage: RenderStage) => void | Promise<void>,
     signal?: AbortSignal
   ): Promise<PreparedDocument> {
@@ -232,12 +242,13 @@ export class RenderService {
     const fileName = resolveSafeFileName(
       req.fileName,
       rendered.metadata.title,
-      target === "pdf" ? "pdf" : "html"
+      target === "pdf" ? "pdf" : target === "docx" ? "docx" : "html"
     );
 
     const extraCss = [
       echartsBaseCss,
-      req.enableBlockStyler ? blockStylerBaseCss : ""
+      req.enableBlockStyler ? blockStylerBaseCss : "",
+      req.extraCss ?? ""
     ]
       .filter(Boolean)
       .join("\n");
@@ -249,7 +260,7 @@ export class RenderService {
       extraCss,
       exportConfig: finalExportConfig,
       runtimeOptions: {
-        target,
+        target: target === "preview" ? "preview" : "pdf",
         echartsAutoPolish: Boolean(req.echartsAutoPolish),
         mermaidAutoFallback: req.mermaidAutoFallback ?? true
       }
@@ -265,13 +276,13 @@ export class RenderService {
 
   /** 执行同步渲染并返回标准化产物 */
   async renderSync(
-    format: "pdf" | "preview-html",
+    format: "pdf" | "preview-html" | "docx",
     rawInput: unknown,
     baseOrigin: string,
     outerSignal?: AbortSignal
   ): Promise<OutputArtifact> {
     const started = performance.now();
-    const target = format === "pdf" ? "pdf" : "preview";
+    const target = format === "pdf" ? "pdf" : format === "docx" ? "docx" : "preview";
 
     const timeoutController = new AbortController();
     const timer = setTimeout(() => {

@@ -18,11 +18,23 @@ importers:
         specifier: 0.1.0
         version: 0.1.0(markdown-it@14.3.3)
       '@tidaltolabs/markdown-document':
+        specifier: 0.1.1
+        version: 0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)
+      '@tidaltolabs/markdown-docx':
         specifier: 0.1.0
-        version: 0.1.0(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)
+        version: 0.1.0(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(@tidaltolabs/paging-engine@0.2.2)(echarts@6.1.0)(mermaid@11.16.0)
       '@tidaltolabs/markdown-echarts':
         specifier: 0.5.3
         version: 0.5.3(echarts@6.1.0)(markdown-it@14.3.3)
+      '@tidaltolabs/markdown-paging':
+        specifier: 0.2.2
+        version: 0.2.2
+      '@tidaltolabs/markdown-paging-echarts':
+        specifier: 0.2.2
+        version: 0.2.2(echarts@6.1.0)(markdown-it@14.3.3)
+      '@tidaltolabs/markdown-paging-mermaid':
+        specifier: 0.2.2
+        version: 0.2.2
       '@tidaltolabs/markdown-theme-assets':
         specifier: 0.2.0
         version: 0.2.0
@@ -74,6 +86,9 @@ importers:
       '@tidaltolabs/markdown-themes-engine':
         specifier: 0.2.0
         version: 0.2.0(markdown-it@14.3.3)
+      '@tidaltolabs/paging-engine':
+        specifier: 0.2.2
+        version: 0.2.2
       '@tidaltolabs/paging-pdf':
         specifier: 0.2.0
         version: 0.2.0
@@ -84,8 +99,8 @@ importers:
         specifier: ^5.12.8
         version: 5.12.8
       katex:
-        specifier: ^0.16.22
-        version: 0.16.47
+        specifier: ^0.19.1
+        version: 0.19.1
       mermaid:
         specifier: 11.16.0
         version: 11.16.0
@@ -105,6 +120,9 @@ importers:
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -345,15 +363,6 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@mdit/helper@1.0.1':
-    resolution: {integrity: sha512-zAzShsRZmkqjuoOFg6/zTCYVpvghj9a30Cl/eOGkE0xzRJJJG8T18eqb2lgceQhjVLWHK02HNVkzyfNHc429lQ==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      markdown-it: ^14.2.0
-    peerDependenciesMeta:
-      markdown-it:
-        optional: true
-
   '@mdit/plugin-anchor@1.1.3':
     resolution: {integrity: sha512-lkB9c+NTR//ZLv4MgrDb2ewYulr/WOCWPx0aQC/HbccWJc0JVPMeYwalWfzj517pvKbHGQdOpGRTcFcnn+NG0g==}
     peerDependencies:
@@ -364,15 +373,6 @@ packages:
     engines: {node: '>=22'}
     peerDependencies:
       markdown-it: ^14.2.0
-
-  '@mdit/plugin-katex@1.0.3':
-    resolution: {integrity: sha512-vJ95OogPQtq3Lb69kdxgSGlQ/GZmDgMyZD6qD2f8GjWlpTgibQ08Iwp07GSz1pr9k/eYJBpj19aWOpXiyfgrRw==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      markdown-it: ^14.2.0
-    peerDependenciesMeta:
-      markdown-it:
-        optional: true
 
   '@mdit/plugin-tasklist@1.0.2':
     resolution: {integrity: sha512-h+WCr/h+K0pbyZdJnrPEpgeMFlffzqfviY3TDmj7PdZiVAS1YF1s95+tt9bvmJWKPrALV/IgePxsu5LWnODMmw==}
@@ -519,8 +519,8 @@ packages:
     peerDependencies:
       markdown-it: ^14.3.0
 
-  '@tidaltolabs/markdown-document@0.1.0':
-    resolution: {integrity: sha512-qtn1y4yD761b1a9J6fnIUiw57Ra/SL1WPpahdiTC5mM3eku0Pp/GZeCztLViGtqV8WQHfY18DVtgUXM45qIKtg==}
+  '@tidaltolabs/markdown-document@0.1.1':
+    resolution: {integrity: sha512-nfrXTYuYzgewxl8ipftrf3ByjKyaLDtBanpwO1t9+wRt4tmC2XUrGkf1djCGqQJ0KqkACnPDVn4nY/jCrSyIgQ==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@mermaid-js/layout-elk': ^0.2.2
@@ -532,6 +532,15 @@ packages:
       echarts:
         optional: true
       mermaid:
+        optional: true
+
+  '@tidaltolabs/markdown-docx@0.1.0':
+    resolution: {integrity: sha512-kGIxHVy8a6HCToH65HpEWkjHA632SU0He02B2yUTRC18FZu1HXeVNg/t64wQZLmel/3ID7vEUo+PNqr6mMUQug==}
+    engines: {node: '>=22.0.0'}
+    peerDependencies:
+      '@tidaltolabs/paging-engine': 0.2.2
+    peerDependenciesMeta:
+      '@tidaltolabs/paging-engine':
         optional: true
 
   '@tidaltolabs/markdown-echarts@0.5.3':
@@ -795,6 +804,11 @@ packages:
 
   '@vitest/utils@4.1.12':
     resolution: {integrity: sha512-Q3awXrwOfEV+qc3WmO5ONyE0yO7Q1gQ9/oyHxGLZ/pl7N3NO/ZztqQwKLuwMkV+CA1JYSIeO3gkHnRDIo4AVaA==}
+
+  '@xmldom/xmldom@0.9.10':
+    resolution: {integrity: sha512-A9gOqLdi6cV4ibazAjcQufGj0B1y/vDqYrcuP6d/6x8P27gRS8643Dj9o1dEKtB6O7fwxb2FgBmJS2mX7gpvdw==}
+    engines: {node: '>=14.6'}
+    deprecated: this version has critical issues, please update to the latest version
 
   abstract-logging@2.0.1:
     resolution: {integrity: sha512-2BjRTZxTPvheOvGbBslFSYOUkr+SjPtOnrLP33f+VIWLzezQpZcqVg7ja3L4dBXmzzgwT+a029jRx5PCi3JuiA==}
@@ -1167,9 +1181,15 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.3:
+    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
+
   find-my-way@9.10.2:
     resolution: {integrity: sha512-gbLMuTm2FV5QiRh/eM0uhL4nyOvbSqqa2K3mASAtkIqxvY8ZmoLOCLMd2syLWT/SyhrvOR7GPxOKj/kcV6o8bg==}
     engines: {node: '>=20'}
+
+  fontverter@2.0.0:
+    resolution: {integrity: sha512-DFVX5hvXuhi1Jven1tbpebYTCT9XYnvx6/Z+HFUPb7ZRMCW+pj2clU9VMhoTPgWKPhAs7JJDSk3CW1jNUvKCZQ==}
 
   fsevents@2.3.3:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
@@ -1253,9 +1273,8 @@ packages:
     resolution: {integrity: sha512-Eeo8Ys1doU1z+x8AZsPpQu+p/QcZBI5PeOo7QGQdy2x2m0MU/hYagBbGOmXwr5KVbEfVuWv9LpnQWeehogurjg==}
     hasBin: true
 
-  katex@0.18.11:
-    resolution: {integrity: sha512-yvyz/2VMKqoho/35Hat5w37wIEdWJ5ElVMidTAlWrxr5uW4aBGsEpveTmKh18/zw08v/7lGswCPon4OhqmqrTA==}
-    deprecated: Accidentally published with breaking changes. Use 0.19.0 instead.
+  katex@0.19.1:
+    resolution: {integrity: sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA==}
     hasBin: true
 
   khroma@2.1.0:
@@ -1412,6 +1431,9 @@ packages:
 
   pagedjs@0.4.3:
     resolution: {integrity: sha512-YtAN9JAjsQw1142gxEjEAwXvOF5nYQuDwnQ67RW2HZDkMLI+b4RsBE37lULZa9gAr6kDAOGBOhXI4wGMoY3raw==}
+
+  pako@1.0.11:
+    resolution: {integrity: sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw==}
 
   parse-srcset@1.0.2:
     resolution: {integrity: sha512-/2qh0lav6CmI15FzA3i/2Bzk2zCgQhGMkvhOhKNcBVQ1ldgpbfiNTVslmooUmWJcADi1f1kIeynbDRVzNlfR6Q==}
@@ -1699,10 +1721,17 @@ packages:
       jsdom:
         optional: true
 
+  wawoff2@2.0.1:
+    resolution: {integrity: sha512-r0CEmvpH63r4T15ebFqeOjGqU4+EgTx4I510NtK35EMciSdcTxCw3Byy3JnBonz7iyIFZ0AbVo0bbFpEVuhCYA==}
+    hasBin: true
+
   why-is-node-running@2.3.0:
     resolution: {integrity: sha512-hUrmaWBdVDcxvYqnyh09zunKzROWjbZTiNy8dBEjkS7ehEDQibXJ7XvlmtbwuTclUiIyN+CyXQD4Vmko8fNm8w==}
     engines: {node: '>=8'}
     hasBin: true
+
+  woff2sfnt-sfnt2woff@1.0.0:
+    resolution: {integrity: sha512-edK4COc1c1EpRfMqCZO1xJOvdUtM5dbVb9iz97rScvnTevqEB3GllnLWCmMVp1MfQBdF1DFg/11I0rSyAdS4qQ==}
 
   yaml@2.9.1:
     resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
@@ -1868,12 +1897,6 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@mdit/helper@1.0.1(markdown-it@14.3.3)':
-    dependencies:
-      '@types/markdown-it': 14.2.0
-    optionalDependencies:
-      markdown-it: 14.3.3
-
   '@mdit/plugin-anchor@1.1.3(markdown-it@14.3.3)':
     dependencies:
       '@types/markdown-it': 14.2.0
@@ -1882,15 +1905,6 @@ snapshots:
   '@mdit/plugin-footnote@1.0.2(markdown-it@14.3.3)':
     dependencies:
       '@types/markdown-it': 14.2.0
-      markdown-it: 14.3.3
-
-  '@mdit/plugin-katex@1.0.3(markdown-it@14.3.3)':
-    dependencies:
-      '@mdit/helper': 1.0.1(markdown-it@14.3.3)
-      '@mdit/plugin-tex': 1.0.2(markdown-it@14.3.3)
-      '@types/markdown-it': 14.2.0
-      katex: 0.18.11
-    optionalDependencies:
       markdown-it: 14.3.3
 
   '@mdit/plugin-tasklist@1.0.2(markdown-it@14.3.3)':
@@ -1977,12 +1991,12 @@ snapshots:
     dependencies:
       markdown-it: 14.3.3
 
-  '@tidaltolabs/markdown-document@0.1.0(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)':
+  '@tidaltolabs/markdown-document@0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)':
     dependencies:
       '@mdit/plugin-anchor': 1.1.3(markdown-it@14.3.3)
       '@mdit/plugin-footnote': 1.0.2(markdown-it@14.3.3)
-      '@mdit/plugin-katex': 1.0.3(markdown-it@14.3.3)
       '@mdit/plugin-tasklist': 1.0.2(markdown-it@14.3.3)
+      '@mdit/plugin-tex': 1.0.2(markdown-it@14.3.3)
       '@tidaltolabs/markdown-block-styler': 0.1.0(markdown-it@14.3.3)
       '@tidaltolabs/markdown-echarts': 0.5.3(echarts@6.1.0)(markdown-it@14.3.3)
       '@tidaltolabs/markdown-paging': 0.2.2
@@ -1991,6 +2005,7 @@ snapshots:
       '@tidaltolabs/paging-engine': 0.2.2
       gray-matter: 4.0.3
       highlight.js: 11.12.0
+      katex: 0.19.1
       markdown-it: 14.3.3
       sanitize-html: 2.18.2
       zod: 4.6.7
@@ -1998,6 +2013,20 @@ snapshots:
       '@mermaid-js/layout-elk': 0.2.2(mermaid@11.16.0)
       echarts: 6.1.0
       mermaid: 11.16.0
+
+  '@tidaltolabs/markdown-docx@0.1.0(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(@tidaltolabs/paging-engine@0.2.2)(echarts@6.1.0)(mermaid@11.16.0)':
+    dependencies:
+      '@tidaltolabs/markdown-document': 0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)
+      '@xmldom/xmldom': 0.9.10
+      fflate: 0.8.3
+      fontverter: 2.0.0
+      zod: 4.6.7
+    optionalDependencies:
+      '@tidaltolabs/paging-engine': 0.2.2
+    transitivePeerDependencies:
+      - '@mermaid-js/layout-elk'
+      - echarts
+      - mermaid
 
   '@tidaltolabs/markdown-echarts@0.5.3(echarts@6.1.0)(markdown-it@14.3.3)':
     dependencies:
@@ -2271,6 +2300,8 @@ snapshots:
       '@vitest/pretty-format': 4.1.12
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.1
+
+  '@xmldom/xmldom@0.9.10': {}
 
   abstract-logging@2.0.1: {}
 
@@ -2699,11 +2730,18 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.7
 
+  fflate@0.8.3: {}
+
   find-my-way@9.10.2:
     dependencies:
       fast-deep-equal: 3.1.3
       fast-querystring: 1.1.2
       safe-regex2: 5.1.2
+
+  fontverter@2.0.0:
+    dependencies:
+      wawoff2: 2.0.1
+      woff2sfnt-sfnt2woff: 1.0.0
 
   fsevents@2.3.3:
     optional: true
@@ -2776,7 +2814,7 @@ snapshots:
     dependencies:
       commander: 8.3.0
 
-  katex@0.18.11:
+  katex@0.19.1:
     dependencies:
       commander: 15.1.0
 
@@ -2927,6 +2965,8 @@ snapshots:
       clear-cut: 2.0.2
       css-tree: 1.1.3
       event-emitter: 0.3.7
+
+  pako@1.0.11: {}
 
   parse-srcset@1.0.2: {}
 
@@ -3151,10 +3191,18 @@ snapshots:
     transitivePeerDependencies:
       - msw
 
+  wawoff2@2.0.1:
+    dependencies:
+      argparse: 2.0.1
+
   why-is-node-running@2.3.0:
     dependencies:
       siginfo: 2.0.0
       stackback: 0.0.2
+
+  woff2sfnt-sfnt2woff@1.0.0:
+    dependencies:
+      pako: 1.0.11
 
   yaml@2.9.1: {}
 

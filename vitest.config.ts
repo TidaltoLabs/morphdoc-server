@@ -10,6 +10,7 @@ export default defineConfig({
       include: ["src/**/*.ts"],
       exclude: [
         "src/index.ts",
+        "src/cli.ts",
         "src/renderer/**"
       ],
       reporter: ["text", "json-summary"],

@@ -6,15 +6,18 @@
 [![GHCR Image](https://img.shields.io/badge/ghcr.io-tidaltolabs%2Fmorphdoc--server-2496ED?logo=docker&logoColor=white)](https://github.com/TidaltoLabs/morphdoc-server/pkgs/container/morphdoc-server)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-无业务状态通用同源分页 Markdown 渲染与异步 PDF 导出无头服务（Headless Rendering Service for MorphDoc & TidaltoLabs Ecosystem）。
+无业务状态通用同源分页 Markdown 渲染、异步 PDF 与高保真 DOCX 导出无头服务（Headless Rendering Service for MorphDoc & TidaltoLabs Ecosystem）。
 
 ## 核心特性
 
-- **单容器自包含**：内置浏览器分页渲染包，通过仅限本机回环的 `/renderer/*` 挂载，无须依赖外部 Web 前端服务；官方同时发布 `linux/amd64` 与 `linux/arm64` 双架构容器镜像。
-- **全量继承 MorphDoc 排版能力**：支持 `ExportConfig v4`、4 类语义文档画像（`official` 公文 / `briefing` 简报 / `project-report` 项目报告 / `tender` 标书）、15 套内置主题 + `LOCAL_THEMES_DIR` 扩展、KaTeX 公式、代码高亮、脚注、任务列表、GitHub Alerts、ECharts 与 Mermaid（ELK/Dagre）。
+- **双镜像变体 & 双架构支持**：
+  - 轻量标准版（`0.4.0` / `latest`，Apache-2.0）：仅含 Node 26 + 中文字体 + 无头 Chromium，开箱渲染 PDF 与独立分页预览 HTML（DOCX 请求返回 `503 DOCX_RUNTIME_UNAVAILABLE`）；
+  - 全功能基座版（`0.4.0-full` / `full`）：在标准版上内置双架构 SHA256 校验的官方 Pandoc `3.9.0.2`，开箱同步/异步支持高保真 Word（`.docx`）导出，也是 `MorphDoc Web` 官方基础镜像。
+- **单容器自包含 & 编程式 Library 集成**：支持 CLI 独立启动（`node dist/cli.js`）及作为 npm Library（`createMorphdocServer` / `RenderService` / `DocxService`）在进程内编程式拉起。
+- **全量继承 MorphDoc 排版能力**：支持 `ExportConfig v4`、4 类语义文档画像（`official` 公文 / `briefing` 简报 / `project-report` 项目报告 / `tender` 标书）、15 套内置主题 + `LOCAL_THEMES_DIR` 扩展、KaTeX 0.19.1 公式、代码高亮、脚注、任务列表、GitHub Alerts、ECharts 与 Mermaid（ELK/Dagre）。
 - **同步 + 异步双交付模式**：
-  - 同步直出：`POST /api/v1/render/pdf`、`POST /api/v1/render/preview-html`；
-  - 异步任务：`POST /api/v1/jobs`、`GET /api/v1/jobs/:jobId`、SSE `GET /api/v1/jobs/:jobId/events`、`GET /api/v1/jobs/:jobId/artifact`、`DELETE /api/v1/jobs/:jobId`。
+  - 同步直出：`POST /api/v1/render/pdf`、`POST /api/v1/render/preview-html`、`POST /api/v1/render/docx`；
+  - 异步任务：`POST /api/v1/jobs`（`format: "pdf" | "preview-html" | "docx"`）、`GET /api/v1/jobs/:jobId`、SSE `GET /api/v1/jobs/:jobId/events`、`GET /api/v1/jobs/:jobId/artifact`、`DELETE /api/v1/jobs/:jobId`。
 - **零依赖默认兜底 + 可插拔端口**：默认内置内存任务存储 + 隔离临时目录（TTL 自动清理/可选阅后即焚），零外部中间件即可启动；同时固化 `JobStore`、`ArtifactStore`、`JobEventBus`、`OutputFormatHandler` 标准扩展端口。
 - **纵深安全边界**：Chromium 进程全断网（DNS 阻断 + 全路由/WebSocket 拦截 + 严格 CSP）、类 vLLM 轻量 API Key 鉴权（默认关闭供内网直连，公网可配）、远程图片按需开启并支持 `*` 与 URL 前缀白名单 + 私网 IP/IPv6/DNS 重绑定防护 + SVG 脚本审查。
 
@@ -27,9 +30,13 @@
 官方镜像托管于 GitHub Container Registry（支持 `linux/amd64` 与 `linux/arm64` 原生架构）：
 
 ```bash
-docker pull ghcr.io/tidaltolabs/morphdoc-server:0.3.0
-# 或始终跟进最新稳定版：
+# 轻量标准版（纯 PDF / HTML，Apache-2.0）
+docker pull ghcr.io/tidaltolabs/morphdoc-server:0.4.0
 docker pull ghcr.io/tidaltolabs/morphdoc-server:latest
+
+# 全功能版（内置双架构 Pandoc 3.9.0.2，支持 PDF + HTML + DOCX）
+docker pull ghcr.io/tidaltolabs/morphdoc-server:0.4.0-full
+docker pull ghcr.io/tidaltolabs/morphdoc-server:full
 ```
 
 ### 2. 一键启动无头服务
@@ -44,7 +51,7 @@ docker run -d \
   --shm-size=256m \
   -e HOST=0.0.0.0 \
   -e TZ=Asia/Shanghai \
-  ghcr.io/tidaltolabs/morphdoc-server:0.3.0
+  ghcr.io/tidaltolabs/morphdoc-server:0.4.0-full
 ```
 
 **公网 / 跨团队生产部署（开启轻量 API Key 鉴权 + 受控远程图片白名单）**：
@@ -62,7 +69,7 @@ docker run -d \
   -e REMOTE_IMAGE_ALLOWLIST='["https://cdn.example.com/assets/"]' \
   -e PDF_CONCURRENCY=2 \
   -e PDF_MAX_QUEUE=6 \
-  ghcr.io/tidaltolabs/morphdoc-server:0.3.0
+  ghcr.io/tidaltolabs/morphdoc-server:0.4.0
 ```
 
 ### 3. 使用 Docker Compose 启动
@@ -96,7 +103,7 @@ pnpm run start
 官方镜像默认以非 root 用户 `node` 运行，并在 `/etc/fonts/conf.d/65-morphdoc-zh-cn.conf` 配置了思源黑/宋体（Noto CJK）到 `FandolHei`/`FandolSong` 的映射。你可以直接 `FROM` 官方镜像叠加企业字体与私有主题：
 
 ```dockerfile
-FROM ghcr.io/tidaltolabs/morphdoc-server:0.3.0
+FROM ghcr.io/tidaltolabs/morphdoc-server:0.4.0-full
 
 # 1. 临时切换为 root 安装额外字体并刷新 fontconfig 缓存
 USER root
@@ -221,8 +228,9 @@ custom-themes/
 | `/health` · `/health/live` · `/health/ready` | `GET` | 存活、就绪与服务状态探针（返回 `browserState`: `cold\|starting\|ready\|idle\|closed`） |
 | `/api/v1/capabilities` | `GET` | 返回支持格式、纸张规格、默认 `ExportConfig v4` 与极限配额 |
 | `/api/v1/themes` · `/api/v1/themes/:themeId` | `GET` | 列出 15 套官方主题与本地扩展主题 |
-| `/api/v1/render/pdf` | `POST` | 同步渲染 PDF 二进制（支持 `exportConfig` 与快捷字段 `theme`/`paperSize`/`orientation`/`margins` 等） |
+| `/api/v1/render/pdf` | `POST` | 同步渲染 PDF 二进制（支持 `exportConfig`、快捷参数与可选 `extraCss`） |
 | `/api/v1/render/preview-html` | `POST` | 同步返回独立带 CSP 的分页预览 HTML |
+| `/api/v1/render/docx` | `POST` | 同步渲染高保真 DOCX 二进制（需 Pandoc `3.9.0.2`，`-full` 镜像开箱可用；轻量版返回 `503 DOCX_RUNTIME_UNAVAILABLE`） |
 | `/api/v1/jobs` | `POST` | 提交异步渲染任务（`202` + `jobId`） |
 | `/api/v1/jobs/:jobId` | `GET` | 查询任务状态、当前 `stage`、进度百分比与诊断信息 |
 | `/api/v1/jobs/:jobId/events` | `GET` | SSE 实时阶段流（`queued` -> `parsing` -> `resolving_assets` -> `rendering_media` -> `paginating` -> `printing` -> `saving_artifact` -> `completed`；支持 `Last-Event-ID` 断点去重续传） |

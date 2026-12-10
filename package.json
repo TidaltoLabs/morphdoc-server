@@ -1,6 +1,6 @@
 {
   "name": "@tidaltolabs/morphdoc-server",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "无业务状态通用同源分页 Markdown 渲染与异步 PDF 导出无头服务",
   "license": "Apache-2.0",
   "type": "module",
@@ -13,6 +13,19 @@
     "url": "https://github.com/TidaltoLabs/morphdoc-server.git"
   },
   "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "morphdoc-server": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./cli": {
+      "import": "./dist/cli.js"
+    }
+  },
   "files": [
     "dist",
     "README.md",
@@ -28,13 +41,18 @@
     "test:coverage": "vitest run --coverage",
     "check": "pnpm run build && pnpm run typecheck && pnpm run test:coverage",
     "smoke": "node scripts/smoke-server.mjs",
-    "start": "node dist/index.js"
+    "start": "node dist/cli.js"
   },
   "dependencies": {
     "@mermaid-js/layout-elk": "0.2.2",
     "@tidaltolabs/markdown-block-styler": "0.1.0",
-    "@tidaltolabs/markdown-document": "0.1.0",
+    "@tidaltolabs/markdown-document": "0.1.1",
+    "@tidaltolabs/markdown-docx": "0.1.0",
     "@tidaltolabs/markdown-echarts": "0.5.3",
+    "@tidaltolabs/markdown-paging": "0.2.2",
+    "@tidaltolabs/markdown-paging-echarts": "0.2.2",
+    "@tidaltolabs/markdown-paging-mermaid": "0.2.2",
+    "@tidaltolabs/paging-engine": "0.2.2",
     "@tidaltolabs/markdown-theme-assets": "0.2.0",
     "@tidaltolabs/markdown-theme-enterprise-red-simple": "0.2.0",
     "@tidaltolabs/markdown-theme-formal-feasibility": "0.2.0",
@@ -55,7 +73,7 @@
     "@tidaltolabs/paging-pdf": "0.2.0",
     "echarts": "6.1.0",
     "fastify": "^5.12.8",
-    "katex": "^0.16.22",
+    "katex": "^0.19.1",
     "mermaid": "11.16.0",
     "playwright-core": "1.65.2",
     "zod": "^4.3.6"
@@ -64,6 +82,7 @@
     "@types/node": "^24.10.0",
     "@vitest/coverage-v8": "^4.1.9",
     "esbuild": "^0.28.2",
+    "fflate": "0.8.3",
     "typescript": "^5.9.3",
     "vitest": "^4.1.9"
   }

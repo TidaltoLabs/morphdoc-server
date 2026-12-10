@@ -4,7 +4,17 @@
 
 ## [Unreleased]
 
-- 规划后续扩展里程碑：M04（DOCX 与多页截图格式扩展）、M05（Redis/S3 分布式适配器与 Webhook 回调）。
+- 规划后续扩展里程碑：M05（Redis/S3 分布式适配器与 Webhook 回调）、多页 PNG/WebP 截图输出插件。
+
+## [0.4.0] - 2026-12-10
+
+### 新增
+
+- 接入 `@tidaltolabs/markdown-docx@0.1.0` 与 `@tidaltolabs/markdown-document@0.1.1`（同步升级 `katex@^0.19.1`），向 `OutputFormatRegistry` 注册可选 `docx` 格式处理器（`DocxService`），暴露 `POST /api/v1/render/docx` 并在 `/api/v1/jobs` 中支持 `format: "docx"` 异步任务。
+- 浏览器端 `renderer` 包集成 `MorphdocDocxMediaHost`，复用同一断网 Chromium 实例池执行 CSS 主题 Token 样式采样与高分辨率媒体/表格几何测量及 CDP 截图。
+- `/api/v1/capabilities` 新增实时 `docx` 运行时探测状态；未安装 Pandoc `3.9.0.2` 的轻量环境下优雅降级返回 `503 DOCX_RUNTIME_UNAVAILABLE`。
+- 拆分 `dist/index.js`（纯编程式 Library 导出）与 `dist/cli.js`（进程启动入口），新增 `extraCss` 渲染参数以及 `X-Echarts-Error-Count` / `X-Mermaid-Error-Count` 诊断响应头。
+- 多阶段 `Dockerfile` 与 GHCR 双架构发布流水线拆分为标准轻量版（`:0.4.0` / `:latest`）与内置双架构（`amd64` + `arm64`）Pandoc `3.9.0.2` 全功能基座版（`:0.4.0-full` / `:full`）。
 
 ## [0.3.0] - 2026-12-10
 

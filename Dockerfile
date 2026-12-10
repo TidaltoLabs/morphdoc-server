@@ -29,8 +29,8 @@ COPY src ./src
 # 重建 esbuild 原生脚本、编译服务端与 browser IIFE + KaTeX 资产，最后裁剪仅保留生产依赖
 RUN pnpm rebuild && pnpm run build && pnpm prune --prod
 
-# ---- Stage 2: 运行时（中文字体 + 无头 Chromium） ----
-FROM ${NODE_BASE_IMAGE}
+# ---- Stage 2: 轻量标准运行时（中文字体 + 无头 Chromium，无 Pandoc） ----
+FROM ${NODE_BASE_IMAGE} AS runtime
 
 LABEL org.opencontainers.image.title="morphdoc-server" \
       org.opencontainers.image.description="Stateless headless Markdown to PDF and paged HTML rendering service" \
@@ -107,4 +107,46 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD curl -fsS http://127.0.0.1:3000/health/live || exit 1
 
 ENTRYPOINT ["dumb-init", "--"]
-CMD ["node", "dist/index.js"]
+CMD ["node", "dist/cli.js"]
+
+# ---- Stage 3: 全功能基座运行时（内置双架构 Pandoc 3.9.0.2，开箱支持 DOCX + PDF） ----
+FROM runtime AS runtime-full
+
+USER root
+
+ARG TARGETARCH
+ARG PANDOC_VERSION=3.9.0.2
+ARG PANDOC_AMD64_SHA256=a69abfababda8a56969a254b09f9553a7be89ddec00d4e0fe9fd585d71a67508
+ARG PANDOC_ARM64_SHA256=b6d21e8f9c3b15744f5a7ab40248019157ed7793875dbe0383d4c82ff572b528
+ARG PANDOC_COPYING_SHA256=9d56cac92294e206af026a5502bee0fed77200b08b51ec28aa63c9efda4dcfdd
+ARG PANDOC_COPYRIGHT_SHA256=842e33ef01625e93f85bebb8bac83aa570186b7aa77a09971257cc29f8f60740
+
+LABEL org.opencontainers.image.description="Stateless headless Markdown to PDF, paged HTML, and high-fidelity DOCX (with Pandoc 3.9.0.2) rendering service"
+
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64) expected_sha="${PANDOC_AMD64_SHA256}" ;; \
+      arm64) expected_sha="${PANDOC_ARM64_SHA256}" ;; \
+      *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    archive="/tmp/pandoc-${PANDOC_VERSION}-linux-${TARGETARCH}.tar.gz"; \
+    curl --fail --location --retry 3 --silent --show-error \
+      --output "${archive}" "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-linux-${TARGETARCH}.tar.gz"; \
+    echo "${expected_sha}  ${archive}" | sha256sum --check --strict; \
+    mkdir -p "/opt/pandoc/${PANDOC_VERSION}"; \
+    tar --extract --gzip --file "${archive}" \
+      --directory "/opt/pandoc/${PANDOC_VERSION}" --strip-components=1; \
+    rm -f "${archive}"; \
+    curl --fail --location --retry 3 --silent --show-error \
+      --output "/opt/pandoc/${PANDOC_VERSION}/COPYING.md" "https://raw.githubusercontent.com/jgm/pandoc/${PANDOC_VERSION}/COPYING.md"; \
+    echo "${PANDOC_COPYING_SHA256}  /opt/pandoc/${PANDOC_VERSION}/COPYING.md" | sha256sum --check --strict; \
+    curl --fail --location --retry 3 --silent --show-error \
+      --output "/opt/pandoc/${PANDOC_VERSION}/COPYRIGHT" "https://raw.githubusercontent.com/jgm/pandoc/${PANDOC_VERSION}/COPYRIGHT"; \
+    echo "${PANDOC_COPYRIGHT_SHA256}  /opt/pandoc/${PANDOC_VERSION}/COPYRIGHT" | sha256sum --check --strict; \
+    ln -sfn "/opt/pandoc/${PANDOC_VERSION}/bin/pandoc" /usr/local/bin/pandoc; \
+    test "$(pandoc --version | head -n 1)" = "pandoc ${PANDOC_VERSION}"
+
+USER node
+
+ENTRYPOINT ["dumb-init", "--"]
+CMD ["node", "dist/cli.js"]

@@ -14,10 +14,12 @@ import {
   defaultExportConfig,
   supportedPaperFormats
 } from "@tidaltolabs/markdown-document/config";
+import { PandocDocxConversionError } from "@tidaltolabs/markdown-docx/engine";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import { createStorageRuntime, type StorageRuntime } from "./adapters/factory.js";
 import type { ServiceConfig } from "./config.js";
+import { DocxRuntimeUnavailableError, DocxService } from "./formats/docx-service.js";
 import { UnsupportedFormatError } from "./formats/output-format.js";
 import {
   InvalidRenderParamsError,
@@ -89,6 +91,7 @@ export interface ServerDependencies {
   pool?: BrowserPool | undefined;
   gate?: ConcurrencyGate | undefined;
   themes?: ThemeRegistry | undefined;
+  docxService?: DocxService | undefined;
   storage?: StorageRuntime | undefined;
   logger?: boolean | undefined;
 }
@@ -98,6 +101,7 @@ export interface CreatedServer {
   pool: BrowserPool;
   gate: ConcurrencyGate;
   themes: ThemeRegistry;
+  docxService: DocxService;
   renderService: RenderService;
   jobs: AsyncJobCoordinator;
   storage: StorageRuntime;
@@ -152,12 +156,20 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       timeoutMs: config.remoteImageTimeoutMs
     }
   });
+  const docxService =
+    deps.docxService ??
+    new DocxService({
+      config,
+      themes,
+      pool
+    });
   const renderService = new RenderService({
     config,
     themes,
     imageResolver,
     gate,
-    pool
+    pool,
+    docxService
   });
   const storage = deps.storage ?? createStorageRuntime(config);
 
@@ -286,13 +298,17 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
   });
 
   app.get("/api/v1/capabilities", async () => {
-    const list = await themes.listThemes();
+    const [list, docx] = await Promise.all([
+      themes.listThemes(),
+      docxService.getCapability()
+    ]);
     return {
       service: "morphdoc-server",
       exportConfigVersion: EXPORT_CONFIG_VERSION,
       defaultExportConfig,
       supportedPaperFormats,
       formats: renderService.formats.listFormats(),
+      docx,
       themesCount: list.length,
       authEnabled: config.apiKeys.length > 0,
       limits: {
@@ -450,6 +466,42 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       .header("X-Theme-Id", outcome.themeId)
       .header("X-Blocked-Requests", String(outcome.blockedRequests))
       .header("X-Diagnostics-Count", String(outcome.diagnostics.length))
+      .header("X-Echarts-Error-Count", String(outcome.echartsErrors.length))
+      .header("X-Mermaid-Error-Count", String(outcome.mermaidErrors.length))
+      .send(outcome.data);
+  });
+
+  app.post("/api/v1/render/docx", async (request, reply) => {
+    const reqAbort = new AbortController();
+    reply.raw.once("close", () => {
+      if (!reply.raw.writableEnded) {
+        reqAbort.abort(new Error("客户端断开连接"));
+      }
+    });
+
+    const outcome = await renderService.renderSync(
+      "docx",
+      request.body ?? {},
+      resolveBaseOrigin(),
+      reqAbort.signal
+    );
+    const encodedName = encodeRfc5987(outcome.fileName);
+
+    return reply
+      .code(200)
+      .header("Content-Type", outcome.contentType)
+      .header(
+        "Content-Disposition",
+        `attachment; filename="document.docx"; filename*=UTF-8''${encodedName}`
+      )
+      .header("Cache-Control", "no-store")
+      .header("Server-Timing", formatServerTiming(outcome.timings, outcome.renderMs))
+      .header("X-Render-Ms", String(outcome.renderMs))
+      .header("X-Theme-Id", outcome.themeId)
+      .header("X-Blocked-Requests", String(outcome.blockedRequests))
+      .header("X-Docx-Warning-Count", String(outcome.warnings.length))
+      .header("X-Echarts-Error-Count", String(outcome.echartsErrors.length))
+      .header("X-Mermaid-Error-Count", String(outcome.mermaidErrors.length))
       .send(outcome.data);
   });
 
@@ -649,7 +701,9 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       const summary = record.artifact;
       const asciiFallback = entry.contentType.includes("html")
         ? "document.html"
-        : "document.pdf";
+        : entry.contentType.includes("wordprocessingml")
+          ? "document.docx"
+          : "document.pdf";
 
       return reply
         .code(200)
@@ -748,6 +802,22 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
         message: error.message
       });
     }
+    if (error instanceof DocxRuntimeUnavailableError) {
+      return reply.code(503).send({
+        code: 503,
+        error: error.code,
+        capability: error.capability,
+        message: error.message
+      });
+    }
+    if (error instanceof PandocDocxConversionError) {
+      const code = error.code === "DOCX_RENDER_TIMEOUT" ? 504 : error.code === "DOCX_RUNTIME_NOT_FOUND" ? 503 : 500;
+      return reply.code(code).send({
+        code,
+        error: error.code,
+        message: error.message
+      });
+    }
     if (error instanceof RenderTimeoutError) {
       return reply.code(504).send({
         code: 504,
@@ -784,6 +854,7 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     pool,
     gate,
     themes,
+    docxService,
     renderService,
     jobs,
     storage,

@@ -19,7 +19,7 @@
 
 1. **不做持久化业务数据库与文档历史管理**：不建立用户表、权限体系、文档编辑历史或长期归档存储；异步任务状态与产物仅保留短生命周期 TTL（默认 15 分钟）。
 2. **不做多租户计费与控制台前端**：可视化编辑与预览控制台归 `MorphDoc`；本服务仅提供无头 HTTP/SSE 接口与健康探针。
-3. **首版不做 DOCX（Pandoc）、Webhook 回调与 Redis/S3 具体适配器**：仅先固化 `OutputFormatHandler`、`JobStore`、`ArtifactStore`、`JobEventBus` 标准扩展端口，留待 M04/M05 迭代。
+3. **首版不做 Webhook 回调与 Redis/S3 具体适配器**：仅先固化 `OutputFormatHandler`、`JobStore`、`ArtifactStore`、`JobEventBus` 标准扩展端口，留待 M05 迭代（DOCX 可选格式已在 M04 通过 `@tidaltolabs/markdown-docx` 接入，默认轻量镜像仍保持零外部二进制依赖并优雅降级）。
 4. **不将无认证监听暴露于未说明的公网环境**：未配置 `API_KEY`/`API_KEYS` 时默认绑定 `127.0.0.1`；若显式监听非回环地址且未配 Key，启动日志必须输出显式安全警告。
 
 ## 4. 版本号规则（x.y.z）

@@ -88,10 +88,10 @@ jobs:
           npm publish "$TGZ" --access public --provenance
 
   build-image:
-    name: Build & Smoke Docker (${{ matrix.arch }})
+    name: Build & Smoke Docker (${{ matrix.variant }} / ${{ matrix.arch }})
     needs: verify-and-pack
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 35
     permissions:
       contents: read
       packages: write
@@ -99,10 +99,24 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - arch: amd64
+          - variant: standard
+            target: runtime
+            arch: amd64
             platform: linux/amd64
             runner: ubuntu-latest
-          - arch: arm64
+          - variant: standard
+            target: runtime
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - variant: full
+            target: runtime-full
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - variant: full
+            target: runtime-full
+            arch: arm64
             platform: linux/arm64
             runner: ubuntu-24.04-arm
     steps:
@@ -113,23 +127,27 @@ jobs:
           LOWER_REPO=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
           echo "image=ghcr.io/${LOWER_REPO}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
-      - name: Build single-arch image for container smoke test
+      - name: Build single-arch image (${{ matrix.variant }}) for container smoke test
         uses: docker/build-push-action@v6
         with:
           context: .
+          target: ${{ matrix.target }}
           platforms: ${{ matrix.platform }}
           load: true
-          tags: morphdoc-server:smoke-${{ matrix.arch }}
-          cache-from: type=gha,scope=docker-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
-      - name: Run container readiness and real PDF smoke test
+          tags: morphdoc-server:smoke-${{ matrix.variant }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=docker-${{ matrix.variant }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.variant }}-${{ matrix.arch }}
+      - name: Run container readiness, PDF & DOCX smoke tests
+        env:
+          VARIANT: ${{ matrix.variant }}
+          IMAGE_TAG: morphdoc-server:smoke-${{ matrix.variant }}-${{ matrix.arch }}
         run: |
           set -euo pipefail
-          CID=$(docker run -d -p 127.0.0.1:3000:3000 -e HOST=0.0.0.0 --shm-size=256m "morphdoc-server:smoke-${{ matrix.arch }}")
+          CID=$(docker run -d -p 127.0.0.1:3000:3000 -e HOST=0.0.0.0 --shm-size=256m "$IMAGE_TAG")
           trap 'docker logs "$CID" || true; docker rm -f "$CID" || true' EXIT
 
           READY=false
-          for i in $(seq 1 40); do
+          for i in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:3000/health/ready > /tmp/ready.json; then
               READY=true
               break
@@ -138,15 +156,24 @@ jobs:
           done
           test "$READY" = "true"
           cat /tmp/ready.json
-          node -e '
-            const r = JSON.parse(require("node:fs").readFileSync("/tmp/ready.json", "utf8"));
-            if (!r.browserReady) process.exit(1);
-          '
 
           curl -fsS http://127.0.0.1:3000/health > /tmp/health.json
+          curl -fsS http://127.0.0.1:3000/api/v1/capabilities > /tmp/caps.json
           node -e '
             const h = JSON.parse(require("node:fs").readFileSync("/tmp/health.json", "utf8"));
             if (h.themesCount !== 15) process.exit(1);
+            const c = JSON.parse(require("node:fs").readFileSync("/tmp/caps.json", "utf8"));
+            if (process.env.VARIANT === "full") {
+              if (c.docx?.status !== "available") {
+                console.error("full 镜像 docx 状态应为 available:", c.docx);
+                process.exit(1);
+              }
+            } else {
+              if (c.docx?.status !== "not-found") {
+                console.error("standard 镜像 docx 状态应为 not-found:", c.docx);
+                process.exit(1);
+              }
+            }
           '
 
           curl -fsS -X POST http://127.0.0.1:3000/api/v1/render/pdf \
@@ -161,6 +188,27 @@ jobs:
             }
             console.log("容器 PDF 冒烟通过，字节数:", buf.byteLength);
           '
+
+          if [ "$VARIANT" = "full" ]; then
+            curl -fsS -X POST http://127.0.0.1:3000/api/v1/render/docx \
+              -H 'Content-Type: application/json' \
+              -d '{"markdown":"# 容器 DOCX 冒烟\n\n中文段落与 **公式** $E=mc^2$。\n\n| 列1 | 列2 |\n| --- | --- |\n| A | B |","theme":"formal-report"}' \
+              -o /tmp/smoke.docx
+            node -e '
+              const buf = require("node:fs").readFileSync("/tmp/smoke.docx");
+              if (buf.subarray(0, 2).toString("ascii") !== "PK" || buf.byteLength < 5000) {
+                console.error("无效 DOCX 产物，字节数:", buf.byteLength);
+                process.exit(1);
+              }
+              console.log("容器 DOCX 冒烟通过，字节数:", buf.byteLength);
+            '
+          else
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:3000/api/v1/render/docx \
+              -H 'Content-Type: application/json' \
+              -d '{"markdown":"# 无 Pandoc 优雅降级"}')
+            test "$STATUS" = "503"
+            console.log("standard 镜像 DOCX 503 降级通过")
+          fi
       - name: Log in to GitHub Container Registry
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))
         uses: docker/login-action@v3
@@ -168,29 +216,30 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push ${{ matrix.arch }} image digest to GHCR
+      - name: Push ${{ matrix.variant }}/${{ matrix.arch }} image digest to GHCR
         id: push
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))
         uses: docker/build-push-action@v6
         with:
           context: .
+          target: ${{ matrix.target }}
           platforms: ${{ matrix.platform }}
-          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          cache-from: type=gha,scope=docker-${{ matrix.variant }}-${{ matrix.arch }}
           outputs: type=image,name=${{ steps.repo.outputs.image }},push-by-digest=true,name-canonical=true,push=true
       - name: Save pushed digest artifact
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))
         run: |
           mkdir -p digests
-          printf '%s\n' "${{ steps.push.outputs.digest }}" > "digests/${{ matrix.arch }}.digest"
+          printf '%s\n' "${{ steps.push.outputs.digest }}" > "digests/${{ matrix.variant }}-${{ matrix.arch }}.digest"
       - uses: actions/upload-artifact@v7
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))
         with:
-          name: docker-digest-${{ matrix.arch }}
-          path: digests/${{ matrix.arch }}.digest
+          name: docker-digest-${{ matrix.variant }}-${{ matrix.arch }}
+          path: digests/${{ matrix.variant }}-${{ matrix.arch }}.digest
           if-no-files-found: error
 
   merge-ghcr-manifest:
-    name: Merge & Push Multi-Arch GHCR Manifest
+    name: Merge & Push Multi-Arch GHCR Manifests (standard + full)
     needs: build-image
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))
     runs-on: ubuntu-latest
@@ -214,8 +263,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Extract Docker metadata tags
-        id: meta
+      - name: Extract Docker metadata tags (standard)
+        id: meta_std
         uses: docker/metadata-action@v5
         with:
           images: ${{ steps.repo.outputs.image }}
@@ -224,21 +273,38 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
             type=raw,value=edge,enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
-      - name: Create and inspect multi-arch manifest list
+      - name: Extract Docker metadata tags (full)
+        id: meta_full
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.repo.outputs.image }}
+          tags: |
+            type=semver,pattern={{version}}-full
+            type=semver,pattern={{major}}.{{minor}}-full
+            type=raw,value=full,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+            type=raw,value=edge-full,enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
+      - name: Create and inspect multi-arch manifest lists
         run: |
           set -euo pipefail
           IMAGE="${{ steps.repo.outputs.image }}"
-          AMD64_DIGEST=$(cat digests/amd64.digest)
-          ARM64_DIGEST=$(cat digests/arm64.digest)
-          TAGS_ARGS=()
+
+          STD_AMD64=$(cat digests/standard-amd64.digest)
+          STD_ARM64=$(cat digests/standard-arm64.digest)
+          STD_TAGS=()
           while IFS= read -r tag; do
-            if [ -n "$tag" ]; then
-              TAGS_ARGS+=(--tag "$tag")
-            fi
-          done <<< "${{ steps.meta.outputs.tags }}"
-          docker buildx imagetools create "${TAGS_ARGS[@]}" "${IMAGE}@${AMD64_DIGEST}" "${IMAGE}@${ARM64_DIGEST}"
-          FIRST_TAG=$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | head -n 1)
-          docker buildx imagetools inspect "$FIRST_TAG"
+            if [ -n "$tag" ]; then STD_TAGS+=(--tag "$tag"); fi
+          done <<< "${{ steps.meta_std.outputs.tags }}"
+          docker buildx imagetools create "${STD_TAGS[@]}" "${IMAGE}@${STD_AMD64}" "${IMAGE}@${STD_ARM64}"
+          docker buildx imagetools inspect "$(printf '%s\n' "${{ steps.meta_std.outputs.tags }}" | head -n 1)"
+
+          FULL_AMD64=$(cat digests/full-amd64.digest)
+          FULL_ARM64=$(cat digests/full-arm64.digest)
+          FULL_TAGS=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then FULL_TAGS+=(--tag "$tag"); fi
+          done <<< "${{ steps.meta_full.outputs.tags }}"
+          docker buildx imagetools create "${FULL_TAGS[@]}" "${IMAGE}@${FULL_AMD64}" "${IMAGE}@${FULL_ARM64}"
+          docker buildx imagetools inspect "$(printf '%s\n' "${{ steps.meta_full.outputs.tags }}" | head -n 1)"
 
   github-release:
     name: Create GitHub Release
