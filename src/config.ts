@@ -124,7 +124,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
     ])
   );
   const execPath = env.CHROMIUM_EXECUTABLE_PATH?.trim();
-  const localThemes = env.LOCAL_THEMES_DIR?.trim();
+  const localThemes = env.LOCAL_THEMES_DIR?.trim() || env.THEMES_LOCAL_DIR?.trim();
   const fontPackRoot = env.FONT_PACK_ROOT?.trim();
   const tempRoot = env.ARTIFACT_TEMP_DIR?.trim();
 

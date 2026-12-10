@@ -333,6 +333,95 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     })
   );
 
+  app.get<{ Params: { themeId: string }; Querystring: { assetPrefix?: string } }>(
+    "/api/v1/themes/:themeId/css",
+    async (request, reply) => {
+      const prefix = request.query?.assetPrefix === "/api" ? "/api" : "/api/v1";
+      try {
+        const bundle = await themes.resolveThemeBundle(request.params.themeId, {
+          assetMode: "public",
+          apiPrefix: prefix
+        });
+        return reply
+          .header("Content-Type", "text/css; charset=utf-8")
+          .header("Cache-Control", "public, max-age=300")
+          .send(bundle.css);
+      } catch (error) {
+        if (error instanceof UnsupportedThemeError) {
+          return reply.code(404).send({
+            code: 404,
+            error: "THEME_NOT_FOUND",
+            message: "未找到指定主题"
+          });
+        }
+        throw error;
+      }
+    }
+  );
+
+  app.get<{ Params: { themeId: string; "*": string } }>(
+    "/api/v1/themes/:themeId/assets/*",
+    async (request, reply) => {
+      const asset = await themes.readAsset(
+        request.params.themeId,
+        request.params["*"] ?? ""
+      );
+      if (!asset) {
+        return reply.code(404).send({
+          code: 404,
+          error: "THEME_NOT_FOUND",
+          message: "未找到指定主题或资源"
+        });
+      }
+      return reply
+        .header("Content-Type", asset.contentType)
+        .header("Cache-Control", "public, max-age=300")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .header("X-Content-Type-Options", "nosniff")
+        .send(asset.content);
+    }
+  );
+
+  async function replyWithFontPackWebAsset(
+    packId: string,
+    packVersion: string,
+    faceId: string,
+    reply: import("fastify").FastifyReply
+  ) {
+    const asset = await themes.readFontPackWebAsset(packId, packVersion, faceId);
+    if (!asset) {
+      return reply.code(404).send({
+        code: 404,
+        error: "FONT_PACK_ASSET_NOT_FOUND",
+        message: "未找到受校验字体包资源"
+      });
+    }
+    return reply
+      .header("Content-Type", asset.contentType)
+      .header("Cache-Control", "public, max-age=31536000, immutable")
+      .header("Content-Security-Policy", "default-src 'none'; sandbox")
+      .header("X-Content-Type-Options", "nosniff")
+      .header("ETag", `"${asset.sha256}"`)
+      .send(asset.content);
+  }
+
+  app.get<{
+    Params: {
+      packId: string;
+      packVersion: string;
+      faceId: string;
+    };
+  }>(
+    "/api/v1/font-packs/:packId/:packVersion/:faceId/web",
+    async (request, reply) =>
+      replyWithFontPackWebAsset(
+        request.params.packId,
+        request.params.packVersion,
+        request.params.faceId,
+        reply
+      )
+  );
+
   // 回环限定的内部渲染资源挂载点
   app.get("/renderer/index.html", async (request, reply) => {
     if (!isLoopbackAddress(request.ip)) {
@@ -448,21 +537,28 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       if (!isLoopbackAddress(request.ip)) {
         return reply.code(403).send({ code: 403, message: "内部字体包资源仅允许本机回环访问" });
       }
-      const asset = await themes.readFontPackWebAsset(
+      return replyWithFontPackWebAsset(
         request.params.packId,
         request.params.packVersion,
-        request.params.faceId
+        request.params.faceId,
+        reply
       );
-      if (!asset) {
-        return reply.code(404).send({ code: 404, message: "未找到受校验字体包资源" });
-      }
-      return reply
-        .header("Content-Type", asset.contentType)
-        .header("Cache-Control", "public, max-age=31536000, immutable")
-        .header("ETag", `"${asset.sha256}"`)
-        .send(asset.content);
     }
   );
+
+  app.post("/api/v1/render/document", async (request, reply) => {
+    const reqAbort = new AbortController();
+    reply.raw.once("close", () => {
+      if (!reply.raw.writableEnded) {
+        reqAbort.abort(new Error("客户端断开连接"));
+      }
+    });
+    const rendered = await renderService.renderDocument(
+      request.body ?? {},
+      reqAbort.signal
+    );
+    return reply.code(200).send(rendered);
+  });
 
   app.post("/api/v1/render/pdf", async (request, reply) => {
     const reqAbort = new AbortController();

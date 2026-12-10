@@ -284,10 +284,15 @@ describe("M04 Library 导出、PDF 增强与可选 DOCX 格式流水线测试", 
           manifestVersion: 1,
           id: "morphdoc-mono",
           version: "1.0.0",
+          name: "测试等宽字体包",
+          description: "单元测试内置等宽字体包",
           license: "OFL-1.1",
           licenseFile: "OFL.txt",
           licenseSha256: sha(licenseText),
           licenseBytes: Buffer.byteLength(licenseText),
+          compatibility: {
+            minimumAppVersion: "0.1.0"
+          },
           faces: [
             {
               id: "mono-regular",
@@ -395,6 +400,75 @@ describe("M04 Library 导出、PDF 增强与可选 DOCX 格式流水线测试", 
           `${url}/renderer/assets/font-packs/tampered-pack/1.0.0/bad/web`
         );
         expect(missingRes.status).toBe(404);
+
+        // 验证新增公开 API：/api/v1/themes/:id/css（含 ?assetPrefix=/api）、assets、font-packs 与 /api/v1/render/document
+        const publicCssDefault = await fetch(`${url}/api/v1/themes/gov-red-standard/css`);
+        expect(publicCssDefault.status).toBe(200);
+        expect(publicCssDefault.headers.get("content-type")).toContain("text/css");
+        const defaultCssBody = await publicCssDefault.text();
+        expect(defaultCssBody).toContain("/api/v1/themes/_shared/assets/");
+        expect(defaultCssBody).toContain(
+          "/api/v1/font-packs/morphdoc-mono/1.0.0/mono-regular/web"
+        );
+
+        const publicCssBff = await fetch(
+          `${url}/api/v1/themes/gov-red-standard/css?assetPrefix=/api`
+        );
+        expect(publicCssBff.status).toBe(200);
+        const bffCssBody = await publicCssBff.text();
+        expect(bffCssBody).toContain("/api/themes/_shared/assets/");
+        expect(bffCssBody).toContain(
+          "/api/font-packs/morphdoc-mono/1.0.0/mono-regular/web"
+        );
+
+        const missingCss = await fetch(`${url}/api/v1/themes/no-such-theme/css`);
+        expect(missingCss.status).toBe(404);
+
+        const sharedPublicAsset = await fetch(
+          `${url}/api/v1/themes/_shared/assets/official-fonts/FandolSong-Regular.woff2`
+        );
+        expect(sharedPublicAsset.status).toBe(200);
+        expect(sharedPublicAsset.headers.get("x-content-type-options")).toBe("nosniff");
+
+        const publicFontPack = await fetch(
+          `${url}/api/v1/font-packs/morphdoc-mono/1.0.0/mono-regular/web`
+        );
+        expect(publicFontPack.status).toBe(200);
+        expect(publicFontPack.headers.get("etag")).toBe(`"${sha(webBytes)}"`);
+        expect(Buffer.from(await publicFontPack.arrayBuffer())).toEqual(webBytes);
+
+        const docRender = await fetch(`${url}/api/v1/render/document`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            markdown: "# 标题\n\n正文 ![图](./a.png)",
+            language: "zh-CN",
+            resources: [{ path: "a.png", data: TINY_PNG_BASE64 }]
+          })
+        });
+        expect(docRender.status).toBe(200);
+        const renderedDoc = (await docRender.json()) as {
+          articleHtml: string;
+          metadata: { title: string };
+          warnings: string[];
+        };
+        expect(renderedDoc.articleHtml).toContain(">标题</h1>");
+        expect(renderedDoc.articleHtml).toContain("data:image/png;base64,");
+        expect(renderedDoc.metadata.title).toBe("标题");
+
+        const oversized = await fetch(`${url}/api/v1/render/document`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ markdown: "x".repeat(config.maxMarkdownBytes + 1) })
+        });
+        expect(oversized.status).toBe(413);
+
+        const emptyRender = await fetch(`${url}/api/v1/render/document`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ markdown: "" })
+        });
+        expect(emptyRender.status).toBe(200);
       } finally {
         await srv.app.close();
       }

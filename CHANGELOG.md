@@ -6,6 +6,22 @@
 
 - 规划后续扩展里程碑：M05（Redis/S3 分布式适配器与 Webhook 回调）、多页 PNG/WebP 截图输出插件。
 
+## [0.5.0] - 2026-12-11
+
+### 变更
+
+- 删除手写 `font-pack-loader.ts`，全面接入 `@tidaltolabs/markdown-font-pack@0.1.0` 实现受校验字体包发现、字面解析与实时 SHA-256 读取。
+- 升级核心依赖至 `@tidaltolabs/markdown-document@0.2.0` 与 `@tidaltolabs/markdown-docx@0.1.1`，并重构 `src/renderer/entry.ts` 复用 `@tidaltolabs/markdown-document/browser` 共享基元，消除重复内容块与解析实现。
+
+### 新增
+
+- 暴露公开无状态主题、资源与文档结构渲染端点：
+  - `GET /api/v1/themes/:themeId/css`（支持 `?assetPrefix=/api` 前缀重写与 404 错误映射）
+  - `GET /api/v1/themes/:themeId/assets/*`（支持内置/本地主题及 `_shared` 共享字体资源）
+  - `GET /api/v1/font-packs/:packId/:packVersion/:faceId/web`（WOFF2 + `ETag` + `immutable` 缓存）
+  - `POST /api/v1/render/document`（纯 Node 端 Markdown 安全 HTML 与语义文档结构渲染）
+- `ThemeSummary` 补充 `bundled` 字段，`loadConfig` 兼容 `THEMES_LOCAL_DIR` 环境变量别名。
+
 ## [0.4.1] - 2026-12-10
 
 ### 新增

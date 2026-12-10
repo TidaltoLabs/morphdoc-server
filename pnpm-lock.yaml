@@ -18,14 +18,17 @@ importers:
         specifier: 0.1.0
         version: 0.1.0(markdown-it@14.3.3)
       '@tidaltolabs/markdown-document':
-        specifier: 0.1.1
-        version: 0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)
+        specifier: 0.2.0
+        version: 0.2.0(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)
       '@tidaltolabs/markdown-docx':
-        specifier: 0.1.0
-        version: 0.1.0(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(@tidaltolabs/paging-engine@0.2.2)(echarts@6.1.0)(mermaid@11.16.0)
+        specifier: 0.1.1
+        version: 0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(@tidaltolabs/paging-engine@0.2.2)(echarts@6.1.0)(mermaid@11.16.0)
       '@tidaltolabs/markdown-echarts':
         specifier: 0.5.3
         version: 0.5.3(echarts@6.1.0)(markdown-it@14.3.3)
+      '@tidaltolabs/markdown-font-pack':
+        specifier: 0.1.0
+        version: 0.1.0(@tidaltolabs/markdown-docx@0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(@tidaltolabs/paging-engine@0.2.2)(echarts@6.1.0)(mermaid@11.16.0))
       '@tidaltolabs/markdown-paging':
         specifier: 0.2.2
         version: 0.2.2
@@ -519,8 +522,8 @@ packages:
     peerDependencies:
       markdown-it: ^14.3.0
 
-  '@tidaltolabs/markdown-document@0.1.1':
-    resolution: {integrity: sha512-nfrXTYuYzgewxl8ipftrf3ByjKyaLDtBanpwO1t9+wRt4tmC2XUrGkf1djCGqQJ0KqkACnPDVn4nY/jCrSyIgQ==}
+  '@tidaltolabs/markdown-document@0.2.0':
+    resolution: {integrity: sha512-1Fp9aWGVk0b0Sx7dewA1Jr/QPexI6YqxEDubDw93cARSdC5GtBLRU4igmQi+D12Txwz0meZlOJ3WgXNjOiZHlQ==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@mermaid-js/layout-elk': ^0.2.2
@@ -534,8 +537,8 @@ packages:
       mermaid:
         optional: true
 
-  '@tidaltolabs/markdown-docx@0.1.0':
-    resolution: {integrity: sha512-kGIxHVy8a6HCToH65HpEWkjHA632SU0He02B2yUTRC18FZu1HXeVNg/t64wQZLmel/3ID7vEUo+PNqr6mMUQug==}
+  '@tidaltolabs/markdown-docx@0.1.1':
+    resolution: {integrity: sha512-QDOBxg/9cq5vz7UDoGJWNHMAxL/GwQVL2VFpuwgLHKkIgvmXlo0NGNVI1ylpwGKUCfsIx36Zub68FaXxQtytOA==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@tidaltolabs/paging-engine': 0.2.2
@@ -550,6 +553,16 @@ packages:
     peerDependencies:
       echarts: ^6.1.0
       markdown-it: ^14.3.0
+
+  '@tidaltolabs/markdown-font-pack@0.1.0':
+    resolution: {integrity: sha512-MVL7nDnqJX0j2hpkXSx/OHruoBbcEp9wmuY7eaIOz1hQCnOqhFEiQJwkyt/7AemxVlTEmJr0JtMAr8ugL1oEkw==}
+    engines: {node: '>=22.0.0'}
+    hasBin: true
+    peerDependencies:
+      '@tidaltolabs/markdown-docx': '>=0.1.0'
+    peerDependenciesMeta:
+      '@tidaltolabs/markdown-docx':
+        optional: true
 
   '@tidaltolabs/markdown-paging-echarts@0.2.2':
     resolution: {integrity: sha512-3YbImfehhL5XVKAbstJX2yURVFeVZrJwR1u7nNpX2zLGGSzsiSXxadvkJogd2DXef006VNIFIMJEc82v88woyg==}
@@ -1991,7 +2004,7 @@ snapshots:
     dependencies:
       markdown-it: 14.3.3
 
-  '@tidaltolabs/markdown-document@0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)':
+  '@tidaltolabs/markdown-document@0.2.0(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)':
     dependencies:
       '@mdit/plugin-anchor': 1.1.3(markdown-it@14.3.3)
       '@mdit/plugin-footnote': 1.0.2(markdown-it@14.3.3)
@@ -2014,9 +2027,9 @@ snapshots:
       echarts: 6.1.0
       mermaid: 11.16.0
 
-  '@tidaltolabs/markdown-docx@0.1.0(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(@tidaltolabs/paging-engine@0.2.2)(echarts@6.1.0)(mermaid@11.16.0)':
+  '@tidaltolabs/markdown-docx@0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(@tidaltolabs/paging-engine@0.2.2)(echarts@6.1.0)(mermaid@11.16.0)':
     dependencies:
-      '@tidaltolabs/markdown-document': 0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)
+      '@tidaltolabs/markdown-document': 0.2.0(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)
       '@xmldom/xmldom': 0.9.10
       fflate: 0.8.3
       fontverter: 2.0.0
@@ -2034,6 +2047,13 @@ snapshots:
       markdown-it: 14.3.3
       yaml: 2.9.1
       zod: 4.6.7
+
+  '@tidaltolabs/markdown-font-pack@0.1.0(@tidaltolabs/markdown-docx@0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(@tidaltolabs/paging-engine@0.2.2)(echarts@6.1.0)(mermaid@11.16.0))':
+    dependencies:
+      fflate: 0.8.3
+      zod: 4.6.7
+    optionalDependencies:
+      '@tidaltolabs/markdown-docx': 0.1.1(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(@tidaltolabs/paging-engine@0.2.2)(echarts@6.1.0)(mermaid@11.16.0)
 
   '@tidaltolabs/markdown-paging-echarts@0.2.2(echarts@6.1.0)(markdown-it@14.3.3)':
     dependencies:

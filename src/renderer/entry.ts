@@ -1,20 +1,13 @@
 /**
  * 浏览器端同源分页与 DOCX 媒体测量入口：
  * 运行在严格断网、仅限 127.0.0.1 回环挂载的无头 Chromium 页面内：
- * - `window.__MORPHDOC_RENDERER__.render`：基于 `@tidaltolabs/markdown-document/browser` 驱动分页与 PDF/预览输出；
- * - `window.__MORPHDOC_RENDER_DOCX_MEDIA__`：基于 `@tidaltolabs/markdown-docx/browser` 与连续布局舞台采集 DOCX 图表、表格几何与行断计划。
+ * - `window.__MORPHDOC_RENDERER__.render`：基于 `@tidaltolabs/markdown-document/browser` 的 `HeadlessPagedRuntime` 驱动分页与 PDF/预览输出；
+ * - `window.__MORPHDOC_RENDER_DOCX_MEDIA__`：复用同一公共内容块注册表与 `@tidaltolabs/markdown-docx/browser` 采集 DOCX 图表、表格几何与行断计划。
  */
-import { echartsDomContract, listThemes } from "@tidaltolabs/markdown-echarts";
-import { freezeEChartsSvg, renderEChartsBlock } from "@tidaltolabs/markdown-echarts/browser";
-import { createImageContentBlock, markdownPagingCss } from "@tidaltolabs/markdown-paging";
-import { createEChartsContentBlock } from "@tidaltolabs/markdown-paging-echarts";
-import { createMermaidContentBlock } from "@tidaltolabs/markdown-paging-mermaid";
 import {
-  ContentBlockRegistry,
   PagedDocumentRuntime as PagingRuntime,
   getPageContentDimensions,
-  type ContentBlockDiagnostic,
-  type ContentBlockExtension
+  type ContentBlockRegistry
 } from "@tidaltolabs/paging-engine";
 import {
   collectContentBlockDiagnostics,
@@ -30,11 +23,13 @@ import {
   DIAGRAM_PRINT_POLISH_CSS,
   HeadlessPagedRuntime,
   SHARED_HIGHLIGHT_CSS,
-  createMermaidLoader,
+  contentBlockErrors,
+  createDocumentContentBlockRegistry,
   documentBaseCss,
   documentInteractionCss,
   enablePrintMediaForPreview,
-  polishEChartsSpecJson,
+  markdownPagedBaseStyles,
+  parseArticleFromHtml,
   sanitizePreviewImages,
   type BrowserRenderStage
 } from "@tidaltolabs/markdown-document/browser";
@@ -58,72 +53,6 @@ declare global {
   }
 }
 
-const markdownPagedStyles =
-  `${markdownPagingCss.replaceAll("[data-paging-document]", "#write")}\n` +
-  "#write .katex-display, #write .md-document-image-block { break-inside: avoid; }";
-
-function contentBlockErrors(
-  diagnostics: readonly ContentBlockDiagnostic[],
-  extensionId: string
-): string[] {
-  return diagnostics
-    .filter((diagnostic) => diagnostic.extensionId === extensionId)
-    .map(({ message }, index) => `图表 ${index + 1}：${message}`);
-}
-
-function createDocxEChartsContentBlock(): ContentBlockExtension {
-  const availableThemes = new Set(listThemes().map(({ name }) => name));
-  const extension = createEChartsContentBlock(() =>
-    Promise.resolve({ renderEChartsBlock, freezeEChartsSvg })
-  );
-
-  return {
-    ...extension,
-    async load() {
-      const renderer = await extension.load();
-      return {
-        ...renderer,
-        async render(...args: Parameters<typeof renderer.render>) {
-          const [, nodes, configuration] = args;
-          const cfg =
-            configuration && typeof configuration === "object"
-              ? (configuration as Record<string, unknown>)
-              : {};
-          const themeCandidate = typeof cfg.theme === "string" ? cfg.theme : "";
-          const resolvedTheme =
-            themeCandidate &&
-            themeCandidate !== DEFAULT_ECHARTS_THEME &&
-            themeCandidate !== "document" &&
-            availableThemes.has(themeCandidate)
-              ? themeCandidate
-              : undefined;
-
-          if (resolvedTheme || Boolean(cfg.autoPolish)) {
-            for (const node of nodes) {
-              const defEl = node.querySelector(`.${echartsDomContract.definitionClass}`);
-              if (!defEl?.textContent) continue;
-              try {
-                const parsed = JSON.parse(defEl.textContent) as Record<string, unknown>;
-                let spec = parsed;
-                if (resolvedTheme && (!("theme" in spec) || spec.theme === "document")) {
-                  spec = { ...spec, theme: resolvedTheme };
-                }
-                if (cfg.autoPolish) {
-                  spec = polishEChartsSpecJson(spec);
-                }
-                defEl.textContent = JSON.stringify(spec);
-              } catch {
-                // 保持原始异常定义交由内容块诊断上报
-              }
-            }
-          }
-          await renderer.render(...args);
-        }
-      };
-    }
-  };
-}
-
 /**
  * 为 `@tidaltolabs/markdown-docx/browser` 提供分页表格几何测量与连续布局舞台宿主实现。
  */
@@ -134,14 +63,9 @@ class MorphdocDocxMediaHost implements DocxMediaRenderHost {
   private activeMermaidFallback = true;
 
   constructor(private readonly root: HTMLElement) {
-    this.registry = new ContentBlockRegistry();
-    this.registry.register(
-      createMermaidContentBlock(
-        createMermaidLoader(() => ({ autoFallback: this.activeMermaidFallback }))
-      )
-    );
-    this.registry.register(createDocxEChartsContentBlock());
-    this.registry.register(createImageContentBlock());
+    this.registry = createDocumentContentBlockRegistry({
+      getMermaidAutoFallback: () => this.activeMermaidFallback
+    });
     this.paging = new PagingRuntime(root, this.registry);
   }
 
@@ -156,13 +80,11 @@ class MorphdocDocxMediaHost implements DocxMediaRenderHost {
   }
 
   private parseArticle(payload: PagedDocumentPayload): HTMLElement {
-    const doc = this.root.ownerDocument;
-    const template = doc.createElement("template");
-    template.innerHTML = payload.articleHtml;
-    const article = template.content.querySelector<HTMLElement>("#write");
-    if (!article) {
-      throw new Error("DOCX 渲染输入缺少 #write 文档容器");
-    }
+    const article = parseArticleFromHtml(
+      this.root.ownerDocument,
+      payload.articleHtml,
+      "DOCX 渲染输入缺少 #write 文档容器"
+    );
     sanitizePreviewImages(article);
     return article;
   }
@@ -218,7 +140,7 @@ class MorphdocDocxMediaHost implements DocxMediaRenderHost {
       target: options.target,
       documentSelector: "#write",
       outputSelector: "#paging-output",
-      baseStyles: markdownPagedStyles,
+      baseStyles: markdownPagedBaseStyles,
       styles: sharedCss,
       measurementStyles:
         options.target === "preview" ? enablePrintMediaForPreview(sharedCss) : sharedCss,

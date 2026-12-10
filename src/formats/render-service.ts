@@ -58,6 +58,15 @@ export const renderRequestSchema = shorthandRenderOptionsSchema.extend({
   extraCss: z.string().max(512 * 1024).optional()
 });
 
+export const renderDocumentSchema = z.object({
+  markdown: z.string(),
+  language: z.string().trim().min(1).max(30).optional(),
+  resources: z.unknown().optional(),
+  includeCover: z.boolean().optional(),
+  breaks: z.boolean().optional(),
+  enableBlockStyler: z.boolean().optional()
+});
+
 export type RenderDocumentInput = z.infer<typeof renderRequestSchema>;
 
 export class PayloadTooLargeError extends Error {
@@ -125,6 +134,45 @@ export class RenderService {
         format: "docx",
         execute: (prepared, ctx) => docxService.execute(prepared, ctx)
       });
+    }
+  }
+
+  /** 对 Markdown 正文与内嵌图片资源执行无头 HTML/语义结构渲染（无需启动浏览器） */
+  async renderDocument(rawInput: unknown, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const req = renderDocumentSchema.parse(rawInput ?? {});
+    const bytes = Buffer.byteLength(req.markdown, "utf8");
+    if (bytes > this.deps.config.maxMarkdownBytes) {
+      throw new PayloadTooLargeError(bytes, this.deps.config.maxMarkdownBytes);
+    }
+
+    let resolvedImages;
+    try {
+      resolvedImages = await this.deps.imageResolver(req.markdown, req.resources, signal);
+    } catch (err) {
+      if (signal?.aborted) {
+        throw err;
+      }
+      throw new InvalidRenderParamsError(
+        err instanceof Error ? err.message : "图片素材解析失败",
+        { cause: err }
+      );
+    }
+
+    try {
+      return renderMarkdown(req.markdown, {
+        ...(req.language ? { language: req.language } : {}),
+        imageSourceMap: resolvedImages.sources,
+        warnings: resolvedImages.warnings,
+        breaks: Boolean(req.breaks),
+        enableBlockStyler: Boolean(req.enableBlockStyler),
+        includeFallbackCover: Boolean(req.includeCover)
+      });
+    } catch (err) {
+      if (err instanceof MarkdownDocumentParseError) {
+        throw new InvalidRenderParamsError(err.message, { cause: err });
+      }
+      throw err;
     }
   }
 
