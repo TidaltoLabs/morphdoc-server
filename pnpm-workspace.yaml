@@ -1,0 +1,11 @@
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - '@tidaltolabs/*'
+
+overrides:
+  '@tidaltolabs/markdown-paging-echarts@0.2.2>@tidaltolabs/markdown-echarts': '0.5.3'
+
+allowBuilds:
+  core-js: false
+  es5-ext: false
+  esbuild: true

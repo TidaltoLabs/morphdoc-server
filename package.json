@@ -1,0 +1,63 @@
+{
+  "name": "@tidaltolabs/morphdoc-server",
+  "version": "0.1.0",
+  "description": "无业务状态通用同源分页 Markdown 渲染与异步 PDF 导出无头服务",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TidaltoLabs/morphdoc-server.git"
+  },
+  "main": "./dist/index.js",
+  "scripts": {
+    "build:server": "tsc -p tsconfig.json",
+    "build:renderer": "node scripts/build-renderer.mjs",
+    "build": "pnpm run build:server && pnpm run build:renderer",
+    "typecheck": "tsc -p tsconfig.json --noEmit --pretty false && tsc -p tsconfig.renderer.json --noEmit --pretty false",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "check": "pnpm run build && pnpm run typecheck && pnpm run test:coverage",
+    "smoke": "node scripts/smoke-server.mjs",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@mermaid-js/layout-elk": "0.2.2",
+    "@tidaltolabs/markdown-document": "file:../markdown-kit/repos/markdown-document",
+    "@tidaltolabs/markdown-echarts": "0.5.3",
+    "@tidaltolabs/markdown-theme-assets": "0.2.0",
+    "@tidaltolabs/markdown-theme-enterprise-red-simple": "0.2.0",
+    "@tidaltolabs/markdown-theme-formal-feasibility": "0.2.0",
+    "@tidaltolabs/markdown-theme-formal-regulation": "0.2.0",
+    "@tidaltolabs/markdown-theme-formal-report": "0.2.0",
+    "@tidaltolabs/markdown-theme-github": "0.2.0",
+    "@tidaltolabs/markdown-theme-gov-red-letter": "0.2.0",
+    "@tidaltolabs/markdown-theme-gov-red-standard": "0.2.0",
+    "@tidaltolabs/markdown-theme-pixyll": "0.2.0",
+    "@tidaltolabs/markdown-theme-red-briefing": "0.2.0",
+    "@tidaltolabs/markdown-theme-slate": "0.2.0",
+    "@tidaltolabs/markdown-theme-tender-blind": "0.2.0",
+    "@tidaltolabs/markdown-theme-tender-business-blue": "0.2.0",
+    "@tidaltolabs/markdown-theme-tender-classic": "0.2.0",
+    "@tidaltolabs/markdown-theme-typora-like": "0.2.0",
+    "@tidaltolabs/markdown-theme-whitey": "0.2.0",
+    "@tidaltolabs/markdown-themes-engine": "0.2.0",
+    "@tidaltolabs/paging-pdf": "0.2.0",
+    "echarts": "6.1.0",
+    "fastify": "^5.12.8",
+    "katex": "^0.16.22",
+    "mermaid": "11.16.0",
+    "playwright-core": "1.65.2",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@vitest/coverage-v8": "^4.1.9",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.9"
+  }
+}
