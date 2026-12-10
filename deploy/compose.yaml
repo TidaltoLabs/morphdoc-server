@@ -1,9 +1,11 @@
 # morphdoc-server 零依赖开箱即用 Compose 编排
 services:
   morphdoc-server:
-    build:
-      context: ..
-      dockerfile: Dockerfile
+    # 默认直接拉取 GHCR 官方双架构镜像（linux/amd64 + linux/arm64）；
+    # 如需本地源码构建，取消下面 build 注释并执行 `docker compose -f deploy/compose.yaml up --build`：
+    # build:
+    #   context: ..
+    #   dockerfile: Dockerfile
     image: ghcr.io/tidaltolabs/morphdoc-server:0.3.0
     restart: unless-stopped
     ports:

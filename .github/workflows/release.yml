@@ -13,6 +13,8 @@ on:
         options:
           - dry-run
           - npm
+          - ghcr
+          - all
 
 permissions:
   contents: read
@@ -62,7 +64,7 @@ jobs:
   publish-npm:
     name: Publish to npm (OIDC Trusted Publishing)
     needs: verify-and-pack
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_target == 'npm')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'npm' || inputs.publish_target == 'all'))
     runs-on: ubuntu-latest
     environment:
       name: npm
@@ -73,7 +75,7 @@ jobs:
     steps:
       - uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc
+          node-version: '22'
       - run: npm install -g npm@latest
       - uses: actions/download-artifact@v8
         with:
@@ -82,12 +84,165 @@ jobs:
       - name: Publish tarball via npm Trusted Publishing (OIDC)
         run: |
           npm --version
-          TGZ=$(ls release-tarballs/*.tgz | head -n 1)
+          TGZ=$(ls "$PWD"/release-tarballs/*.tgz | head -n 1)
           npm publish "$TGZ" --access public --provenance
+
+  build-image:
+    name: Build & Smoke Docker (${{ matrix.arch }})
+    needs: verify-and-pack
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve lowercase GHCR image name
+        id: repo
+        run: |
+          LOWER_REPO=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${LOWER_REPO}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build single-arch image for container smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: morphdoc-server:smoke-${{ matrix.arch }}
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
+      - name: Run container readiness and real PDF smoke test
+        run: |
+          set -euo pipefail
+          CID=$(docker run -d -p 127.0.0.1:3000:3000 -e HOST=0.0.0.0 --shm-size=256m "morphdoc-server:smoke-${{ matrix.arch }}")
+          trap 'docker logs "$CID" || true; docker rm -f "$CID" || true' EXIT
+
+          READY=false
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:3000/health/ready > /tmp/ready.json; then
+              READY=true
+              break
+            fi
+            sleep 1
+          done
+          test "$READY" = "true"
+          cat /tmp/ready.json
+          node -e '
+            const r = JSON.parse(require("node:fs").readFileSync("/tmp/ready.json", "utf8"));
+            if (!r.browserReady) process.exit(1);
+          '
+
+          curl -fsS http://127.0.0.1:3000/health > /tmp/health.json
+          node -e '
+            const h = JSON.parse(require("node:fs").readFileSync("/tmp/health.json", "utf8"));
+            if (h.themesCount !== 15) process.exit(1);
+          '
+
+          curl -fsS -X POST http://127.0.0.1:3000/api/v1/render/pdf \
+            -H 'Content-Type: application/json' \
+            -d '{"markdown":"# 容器架构冒烟测试\n\n测试公式 $E=mc^2$ 与中文排版。","theme":"formal-feasibility"}' \
+            -o /tmp/smoke.pdf
+          node -e '
+            const buf = require("node:fs").readFileSync("/tmp/smoke.pdf");
+            if (buf.subarray(0, 5).toString("ascii") !== "%PDF-" || buf.byteLength < 10000) {
+              console.error("无效 PDF 产物，字节数:", buf.byteLength);
+              process.exit(1);
+            }
+            console.log("容器 PDF 冒烟通过，字节数:", buf.byteLength);
+          '
+      - name: Log in to GitHub Container Registry
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push ${{ matrix.arch }} image digest to GHCR
+        id: push
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          outputs: type=image,name=${{ steps.repo.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+      - name: Save pushed digest artifact
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))
+        run: |
+          mkdir -p digests
+          printf '%s\n' "${{ steps.push.outputs.digest }}" > "digests/${{ matrix.arch }}.digest"
+      - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))
+        with:
+          name: docker-digest-${{ matrix.arch }}
+          path: digests/${{ matrix.arch }}.digest
+          if-no-files-found: error
+
+  merge-ghcr-manifest:
+    name: Merge & Push Multi-Arch GHCR Manifest
+    needs: build-image
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve lowercase GHCR image name
+        id: repo
+        run: |
+          LOWER_REPO=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${LOWER_REPO}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: docker-digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract Docker metadata tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.repo.outputs.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+            type=raw,value=edge,enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
+      - name: Create and inspect multi-arch manifest list
+        run: |
+          set -euo pipefail
+          IMAGE="${{ steps.repo.outputs.image }}"
+          AMD64_DIGEST=$(cat digests/amd64.digest)
+          ARM64_DIGEST=$(cat digests/arm64.digest)
+          TAGS_ARGS=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              TAGS_ARGS+=(--tag "$tag")
+            fi
+          done <<< "${{ steps.meta.outputs.tags }}"
+          docker buildx imagetools create "${TAGS_ARGS[@]}" "${IMAGE}@${AMD64_DIGEST}" "${IMAGE}@${ARM64_DIGEST}"
+          FIRST_TAG=$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | head -n 1)
+          docker buildx imagetools inspect "$FIRST_TAG"
 
   github-release:
     name: Create GitHub Release
-    needs: [verify-and-pack, publish-npm]
+    needs: [verify-and-pack, publish-npm, merge-ghcr-manifest]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

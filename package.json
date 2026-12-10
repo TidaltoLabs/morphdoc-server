@@ -33,7 +33,7 @@
   "dependencies": {
     "@mermaid-js/layout-elk": "0.2.2",
     "@tidaltolabs/markdown-block-styler": "0.1.0",
-    "@tidaltolabs/markdown-document": "file:../markdown-kit/repos/markdown-document",
+    "@tidaltolabs/markdown-document": "0.1.0",
     "@tidaltolabs/markdown-echarts": "0.5.3",
     "@tidaltolabs/markdown-theme-assets": "0.2.0",
     "@tidaltolabs/markdown-theme-enterprise-red-simple": "0.2.0",

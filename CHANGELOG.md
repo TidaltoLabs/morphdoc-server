@@ -10,10 +10,10 @@
 
 ### 新增
 
-- 新增生产级多阶段 `Dockerfile`（Node 26 + Noto CJK / Fandol 别名 / Emoji + Playwright Chromium + `dumb-init` 非 root）与零依赖 `deploy/compose.yaml` 编排配置。
+- 新增生产级双架构（`linux/amd64` + `linux/arm64`）多阶段 `Dockerfile`（Node 26 + Noto CJK / Fandol 别名 / Emoji + Playwright Chromium + `dumb-init` 非 root）与零依赖 `deploy/compose.yaml` 编排配置；官方镜像同步发布至 `ghcr.io/tidaltolabs/morphdoc-server`。
 - 新增真实子进程端到端冒烟脚本 `scripts/smoke-server.mjs`（`pnpm run smoke`），覆盖鉴权、15 套主题、同步 PDF 与异步 SSE + 阅后即焚全链路。
-- `/health` 版本号改为从 `package.json` 动态读取；补充完整接口与环境变量使用文档 `README.md`。
-- 完成基线一致性审查与归档（`docs/reviews/R1-baseline-audit.md`）。
+- `/health` 版本号改为从 `package.json` 动态读取；补充完整 Docker 安装、自定义扩展镜像与环境变量配置指南 `README.md`。
+- 完成基线一致性审查与 R2 全量修复复审（`docs/reviews/R1-baseline-audit.md`、`docs/reviews/R2-post-fix-review.md`），锁定 `@tidaltolabs/markdown-document@0.1.0` 公网发布版本并接入 npm OIDC Trusted Publishing 与 GHCR 双架构发布流水线。
 
 ### 修复
 

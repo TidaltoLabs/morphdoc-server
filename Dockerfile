@@ -34,6 +34,10 @@ FROM ${NODE_BASE_IMAGE}
 
 LABEL org.opencontainers.image.title="morphdoc-server" \
       org.opencontainers.image.description="Stateless headless Markdown to PDF and paged HTML rendering service" \
+      org.opencontainers.image.vendor="TidaltoLabs" \
+      org.opencontainers.image.source="https://github.com/TidaltoLabs/morphdoc-server" \
+      org.opencontainers.image.url="https://github.com/TidaltoLabs/morphdoc-server" \
+      org.opencontainers.image.documentation="https://github.com/TidaltoLabs/morphdoc-server#readme" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
