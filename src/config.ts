@@ -32,6 +32,8 @@ export interface ServiceConfig {
   browserIdleRecycleMs: number;
   /** 外部扩展主题目录（可选） */
   localThemesDir?: string | undefined;
+  /** 受校验字体包根目录（可选，格式 `<root>/<packId>/<version>/font-pack.json`） */
+  fontPackRoot?: string | undefined;
   /** 默认主题 ID，默认 formal-feasibility */
   defaultThemeId: string;
   /** 是否允许服务端在 Node 侧预拉取远程图片（默认 false） */
@@ -123,6 +125,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
   );
   const execPath = env.CHROMIUM_EXECUTABLE_PATH?.trim();
   const localThemes = env.LOCAL_THEMES_DIR?.trim();
+  const fontPackRoot = env.FONT_PACK_ROOT?.trim();
   const tempRoot = env.ARTIFACT_TEMP_DIR?.trim();
 
   return {
@@ -148,6 +151,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
       3_600_000
     ),
     ...(localThemes ? { localThemesDir: resolve(localThemes) } : {}),
+    ...(fontPackRoot ? { fontPackRoot: resolve(fontPackRoot) } : {}),
     defaultThemeId: env.DEFAULT_THEME_ID?.trim() || "formal-feasibility",
     remoteImageEnabled: parseBoolean(env.REMOTE_IMAGE_ENABLED, false),
     remoteImageAllowlist: parseRemoteImageAllowlist(env.REMOTE_IMAGE_ALLOWLIST),

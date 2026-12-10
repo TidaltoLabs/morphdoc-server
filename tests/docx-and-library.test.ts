@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { zipSync } from "fflate";
 import {
@@ -258,6 +262,144 @@ describe("M04 Library 导出、PDF 增强与可选 DOCX 格式流水线测试", 
       expect(asyncBytes.subarray(0, 2).toString("ascii")).toBe("PK");
     } finally {
       await srv.app.close();
+    }
+  });
+
+  it("支持加载受校验字体包（FONT_PACK_ROOT），注入 WOFF2 @font-face 并拒绝篡改包", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "morphdoc-fp-test-"));
+    try {
+      const sha = (data: Uint8Array | string) =>
+        createHash("sha256").update(data).digest("hex");
+      const validDir = join(tempRoot, "morphdoc-mono", "1.0.0");
+      const webBytes = Buffer.from([1, 2, 3, 4, 5]);
+      const docxBytes = Buffer.from([10, 20, 30, 40, 50, 60]);
+      const licenseText = "SIL OFL 1.1 Test";
+      await mkdir(join(validDir, "fonts"), { recursive: true });
+      await writeFile(join(validDir, "fonts", "mono.woff2"), webBytes);
+      await writeFile(join(validDir, "fonts", "mono.ttf"), docxBytes);
+      await writeFile(join(validDir, "OFL.txt"), licenseText, "utf8");
+      await writeFile(
+        join(validDir, "font-pack.json"),
+        JSON.stringify({
+          manifestVersion: 1,
+          id: "morphdoc-mono",
+          version: "1.0.0",
+          license: "OFL-1.1",
+          licenseFile: "OFL.txt",
+          licenseSha256: sha(licenseText),
+          licenseBytes: Buffer.byteLength(licenseText),
+          faces: [
+            {
+              id: "mono-regular",
+              targets: ["MorphDoc Mono", "Consolas"],
+              weight: 400,
+              style: "normal",
+              web: {
+                path: "fonts/mono.woff2",
+                format: "woff2",
+                bytes: webBytes.byteLength,
+                sha256: sha(webBytes)
+              },
+              docx: {
+                path: "fonts/mono.ttf",
+                format: "truetype",
+                bytes: docxBytes.byteLength,
+                sha256: sha(docxBytes)
+              }
+            }
+          ]
+        }),
+        "utf8"
+      );
+
+      // 写入一个哈希篡改的无效字体包，验证会被严格跳过并产生告警
+      const brokenDir = join(tempRoot, "tampered-pack", "1.0.0");
+      await mkdir(join(brokenDir, "fonts"), { recursive: true });
+      await writeFile(join(brokenDir, "fonts", "bad.woff2"), Buffer.from([9, 9]));
+      await writeFile(join(brokenDir, "fonts", "bad.ttf"), Buffer.from([8, 8]));
+      await writeFile(
+        join(brokenDir, "font-pack.json"),
+        JSON.stringify({
+          manifestVersion: 1,
+          id: "tampered-pack",
+          version: "1.0.0",
+          license: "OFL-1.1",
+          faces: [
+            {
+              id: "bad",
+              targets: ["FandolSong"],
+              weight: 400,
+              style: "normal",
+              web: {
+                path: "fonts/bad.woff2",
+                format: "woff2",
+                bytes: 2,
+                sha256: "0".repeat(64)
+              },
+              docx: {
+                path: "fonts/bad.ttf",
+                format: "truetype",
+                bytes: 2,
+                sha256: "0".repeat(64)
+              }
+            }
+          ]
+        }),
+        "utf8"
+      );
+
+      const warnings: string[] = [];
+      const config = loadConfig({
+        HOST: "127.0.0.1",
+        PORT: "0",
+        FONT_PACK_ROOT: tempRoot
+      });
+      expect(config.fontPackRoot).toBe(tempRoot);
+
+      const registry = new ThemeRegistry({
+        fontPackRoot: config.fontPackRoot,
+        onWarning: (msg) => warnings.push(msg)
+      });
+      const bundle = await registry.resolveThemeBundle("gov-red-standard");
+      expect(bundle.css).toContain("morphdoc-font-packs: morphdoc-mono@1.0.0");
+      expect(bundle.css).toContain(
+        "/renderer/assets/font-packs/morphdoc-mono/1.0.0/mono-regular/web"
+      );
+      expect(warnings.some((w) => w.includes("tampered-pack@1.0.0"))).toBe(true);
+
+      const docxFonts = await registry.getDocxFonts("gov-red-standard");
+      const matchedFont = docxFonts.find((f) =>
+        f.source.startsWith("font-pack:morphdoc-mono/1.0.0/mono-regular/docx")
+      );
+      expect(matchedFont).toBeDefined();
+      expect(Buffer.from(matchedFont!.content)).toEqual(docxBytes);
+      expect(matchedFont!.aliases).toContain("MorphDoc Mono");
+
+      const srv = createMorphdocServer({
+        config,
+        logger: false,
+        themes: registry
+      });
+      await srv.app.listen({ host: "127.0.0.1", port: 0 });
+      try {
+        const addr = srv.app.server.address();
+        const url = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+        const assetRes = await fetch(
+          `${url}/renderer/assets/font-packs/morphdoc-mono/1.0.0/mono-regular/web`
+        );
+        expect(assetRes.status).toBe(200);
+        expect(assetRes.headers.get("content-type")).toBe("font/woff2");
+        expect(Buffer.from(await assetRes.arrayBuffer())).toEqual(webBytes);
+
+        const missingRes = await fetch(
+          `${url}/renderer/assets/font-packs/tampered-pack/1.0.0/bad/web`
+        );
+        expect(missingRes.status).toBe(404);
+      } finally {
+        await srv.app.close();
+      }
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true });
     }
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@tidaltolabs/morphdoc-server",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "无业务状态通用同源分页 Markdown 渲染与异步 PDF 导出无头服务",
   "license": "Apache-2.0",
   "type": "module",

@@ -207,7 +207,7 @@ jobs:
               -H 'Content-Type: application/json' \
               -d '{"markdown":"# 无 Pandoc 优雅降级"}')
             test "$STATUS" = "503"
-            console.log("standard 镜像 DOCX 503 降级通过")
+            echo "standard 镜像 DOCX 503 降级通过"
           fi
       - name: Log in to GitHub Container Registry
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.publish_target == 'ghcr' || inputs.publish_target == 'all'))

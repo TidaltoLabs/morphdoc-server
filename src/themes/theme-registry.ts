@@ -19,11 +19,13 @@ import type { ThemePageDefaults } from "@tidaltolabs/markdown-document/config";
 import {
   MAXIMUM_DOCX_FONT_TOTAL_SOURCE_BYTES,
   docxThemeManifestSchema,
+  type DocxFontFace,
   type DocxThemeManifest
 } from "@tidaltolabs/markdown-docx/config";
 import type { DocxFontSource } from "@tidaltolabs/markdown-docx/engine";
 import { resolveThemeLayers } from "@tidaltolabs/markdown-themes-engine";
 import { readThemeCss } from "@tidaltolabs/markdown-themes-engine/node";
+import { FontPackLoader, type MatchedFontPackFace } from "./font-pack-loader.js";
 
 export type ThemeManifest = DocxThemeManifest;
 
@@ -120,8 +122,86 @@ export interface ResolvedThemeBundle {
 
 export interface ThemeRegistryOptions {
   localThemesDir?: string | undefined;
+  fontPackRoot?: string | undefined;
   defaultThemeId?: string | undefined;
   onWarning?: ((message: string) => void) | undefined;
+}
+
+const ENGINE_CODE_FONT_FACES: readonly DocxFontFace[] = [
+  {
+    family: "MorphDoc Mono",
+    aliases: [
+      "Cascadia Mono",
+      "Cascadia Code",
+      "Consolas",
+      "Lucida Console",
+      "SFMono-Regular",
+      "Menlo",
+      "Monaco",
+      "Courier New",
+      "Courier",
+      "Source Code Pro",
+      "JetBrains Mono"
+    ],
+    source: "fonts/morphdoc-mono.ttf",
+    weight: 400,
+    style: "normal",
+    license: "OFL-1.1"
+  },
+  {
+    family: "MorphDoc Mono",
+    aliases: [
+      "Cascadia Mono",
+      "Cascadia Code",
+      "Consolas",
+      "Lucida Console",
+      "SFMono-Regular",
+      "Menlo",
+      "Monaco",
+      "Courier New",
+      "Courier",
+      "Source Code Pro",
+      "JetBrains Mono"
+    ],
+    source: "fonts/morphdoc-mono-bold.ttf",
+    weight: 700,
+    style: "normal",
+    license: "OFL-1.1"
+  }
+];
+
+function createFontPackCss(matches: ReadonlyMap<DocxFontFace, MatchedFontPackFace>): string {
+  if (matches.size === 0) {
+    return "";
+  }
+  const fingerprints = new Set<string>();
+  const rules: string[] = [];
+  const emitted = new Set<string>();
+  for (const [req, matched] of matches) {
+    fingerprints.add(`${matched.pack.id}@${matched.pack.version}`);
+    for (const target of matched.face.targets) {
+      const key = `${target.toLocaleLowerCase("en-US")}:${req.weight}:${req.style}`;
+      if (emitted.has(key)) continue;
+      emitted.add(key);
+      const url =
+        `/renderer/assets/font-packs/${encodeURIComponent(matched.pack.id)}` +
+        `/${encodeURIComponent(matched.pack.version)}` +
+        `/${encodeURIComponent(matched.face.id)}/web?v=${encodeURIComponent(matched.face.web.sha256)}`;
+      rules.push(
+        [
+          "@font-face {",
+          `  font-family: "${target}";`,
+          `  src: url("${url}") format("woff2");`,
+          `  font-weight: ${req.weight};`,
+          `  font-style: ${req.style};`,
+          "  font-display: block;",
+          "}"
+        ].join("\n")
+      );
+    }
+  }
+  if (rules.length === 0) return "";
+  return [`/* morphdoc-font-packs: ${[...fingerprints].join(", ")} */`, ...rules].join("\n");
 }
 
 const DEFAULT_COVER_THEME_IDS = new Set([
@@ -260,6 +340,7 @@ export class ThemeRegistry {
   private readonly localThemesDir?: string | undefined;
   private readonly onWarning?: ((message: string) => void) | undefined;
   private readonly sharedRoot: string;
+  private readonly fontPacks: FontPackLoader;
   private recordsPromise?: Promise<ThemeRecord[]> | undefined;
   private sharedFontCssPromise?: Promise<string> | undefined;
   private readonly cssCache = new Map<string, string>();
@@ -268,6 +349,7 @@ export class ThemeRegistry {
     this.defaultThemeId = options.defaultThemeId ?? "formal-feasibility";
     this.localThemesDir = options.localThemesDir;
     this.onWarning = options.onWarning;
+    this.fontPacks = new FontPackLoader(options.fontPackRoot, options.onWarning);
     const sharedCss = require.resolve(
       `@tidaltolabs/markdown-theme-assets/${SHARED_FONT_CSS_PATH}`
     );
@@ -341,6 +423,7 @@ export class ThemeRegistry {
     this.recordsPromise = undefined;
     this.sharedFontCssPromise = undefined;
     this.cssCache.clear();
+    this.fontPacks.invalidate();
   }
 
   async listThemes(): Promise<ThemeSummary[]> {
@@ -368,19 +451,24 @@ export class ThemeRegistry {
 
     let combinedCss = this.cssCache.get(id);
     if (!combinedCss) {
-      const layers = await resolveThemeLayers({
-        manifest: rec.manifest,
-        sharedAssets: rec.source === "bundled",
-        readCss: (file) => readThemeCss(rec.directory, file),
-        assetUrl: createLoopbackAssetUrl
-      });
+      const declaredFaces = rec.manifest.docxFonts?.faces ?? [];
+      const [layers, fontPackMatches] = await Promise.all([
+        resolveThemeLayers({
+          manifest: rec.manifest,
+          sharedAssets: rec.source === "bundled",
+          readCss: (file) => readThemeCss(rec.directory, file),
+          assetUrl: createLoopbackAssetUrl
+        }),
+        this.fontPacks.resolveFaces([...declaredFaces, ...ENGINE_CODE_FONT_FACES])
+      ]);
       if (rec.source === "bundled") {
         const sharedFontCss = await this.loadSharedFontCss();
         if (sharedFontCss) {
           layers.unshift(sharedFontCss);
         }
       }
-      combinedCss = [SHARED_COVER_POLISH_CSS, ...layers]
+      const fontPackCss = createFontPackCss(fontPackMatches);
+      combinedCss = [SHARED_COVER_POLISH_CSS, ...layers, fontPackCss]
         .filter(Boolean)
         .join("\n");
       this.cssCache.set(id, combinedCss);
@@ -402,16 +490,42 @@ export class ThemeRegistry {
     return rec;
   }
 
-  /** 读取主题 manifest 声明的嵌入式 DOCX 字体资源（仅限字体扩展名且限制总字节数） */
+  /** 读取主题 manifest 声明（或已挂载受校验字体包）的嵌入式 DOCX 字体资源 */
   async getDocxFonts(themeId?: string): Promise<DocxFontSource[]> {
     const rec = await this.getThemeRecord(themeId);
-    const faces = rec.manifest.docxFonts?.faces ?? [];
-    if (faces.length === 0) {
+    const declaredFaces = rec.manifest.docxFonts?.faces ?? [];
+    const candidateFaces = [...declaredFaces, ...ENGINE_CODE_FONT_FACES];
+    const matches = await this.fontPacks.resolveFaces(candidateFaces);
+    const activeFaces = candidateFaces.filter(
+      (face) => declaredFaces.includes(face) || matches.has(face)
+    );
+    if (activeFaces.length === 0) {
       return [];
     }
     const SHARED_SCHEME = "theme-shared:";
     const fonts = await Promise.all(
-      faces.map(async (face) => {
+      activeFaces.map(async (face): Promise<DocxFontSource> => {
+        const matched = matches.get(face);
+        if (matched) {
+          const asset = await this.fontPacks.readAsset(
+            matched.pack.id,
+            matched.pack.version,
+            matched.face.id,
+            "docx"
+          );
+          if (!asset) {
+            throw new ThemeAssetNotFoundError(
+              `字体包 DOCX 资产缺失：${matched.pack.id}@${matched.pack.version}/${matched.face.id}`
+            );
+          }
+          return {
+            ...face,
+            aliases: [...new Set([...face.aliases, ...matched.face.targets])],
+            source: `font-pack:${matched.pack.id}/${matched.pack.version}/${matched.face.id}/docx`,
+            license: matched.pack.license,
+            content: new Uint8Array(asset.content)
+          };
+        }
         const isShared = face.source.startsWith(SHARED_SCHEME);
         if (isShared && rec.source !== "bundled") {
           throw new ThemeAssetForbiddenError("本地主题禁止引用内置共享字体资产");
@@ -434,6 +548,15 @@ export class ThemeRegistry {
       throw new ThemeAssetForbiddenError("DOCX 嵌入式字体资源总大小超出限制");
     }
     return fonts;
+  }
+
+  /** 读取受校验字体包的 Web WOFF2 资源（供回环渲染页面使用） */
+  async readFontPackWebAsset(
+    packId: string,
+    packVersion: string,
+    faceId: string
+  ): Promise<{ contentType: string; content: Buffer; sha256: string } | undefined> {
+    return this.fontPacks.readAsset(packId, packVersion, faceId, "web");
   }
 
   /** 安全读取内置共享资产（`themeId = "_shared"`）或具体主题目录内的静态字体/图片资产 */

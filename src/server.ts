@@ -143,6 +143,7 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     deps.themes ??
     new ThemeRegistry({
       localThemesDir: config.localThemesDir,
+      fontPackRoot: config.fontPackRoot,
       defaultThemeId: config.defaultThemeId,
       onWarning: (msg) => {
         if (deps.logger) app.log.warn(msg);
@@ -432,6 +433,34 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
         return reply.code(404).send({ code: 404, message: "未找到主题资源" });
       }
       return reply.type(asset.contentType).send(asset.content);
+    }
+  );
+
+  app.get<{
+    Params: {
+      packId: string;
+      packVersion: string;
+      faceId: string;
+    };
+  }>(
+    "/renderer/assets/font-packs/:packId/:packVersion/:faceId/web",
+    async (request, reply) => {
+      if (!isLoopbackAddress(request.ip)) {
+        return reply.code(403).send({ code: 403, message: "内部字体包资源仅允许本机回环访问" });
+      }
+      const asset = await themes.readFontPackWebAsset(
+        request.params.packId,
+        request.params.packVersion,
+        request.params.faceId
+      );
+      if (!asset) {
+        return reply.code(404).send({ code: 404, message: "未找到受校验字体包资源" });
+      }
+      return reply
+        .header("Content-Type", asset.contentType)
+        .header("Cache-Control", "public, max-age=31536000, immutable")
+        .header("ETag", `"${asset.sha256}"`)
+        .send(asset.content);
     }
   );
 

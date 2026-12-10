@@ -2,14 +2,14 @@
 services:
   morphdoc-server:
     # 默认直接拉取 GHCR 官方双架构镜像（linux/amd64 + linux/arm64）；
-    # - 轻量版（PDF / HTML）：ghcr.io/tidaltolabs/morphdoc-server:0.4.0
-    # - 全功能版（内置 Pandoc 3.9.0.2，支持 PDF + HTML + DOCX）：ghcr.io/tidaltolabs/morphdoc-server:0.4.0-full
+    # - 轻量版（PDF / HTML）：ghcr.io/tidaltolabs/morphdoc-server:0.4.1
+    # - 全功能版（内置 Pandoc 3.9.0.2，支持 PDF + HTML + DOCX）：ghcr.io/tidaltolabs/morphdoc-server:0.4.1-full
     # 如需本地源码构建，取消下面 build 注释并执行 `docker compose -f deploy/compose.yaml up --build`：
     # build:
     #   context: ..
     #   dockerfile: Dockerfile
     #   target: runtime-full
-    image: ghcr.io/tidaltolabs/morphdoc-server:0.4.0-full
+    image: ghcr.io/tidaltolabs/morphdoc-server:0.4.1-full
     restart: unless-stopped
     ports:
       - "3000:3000"

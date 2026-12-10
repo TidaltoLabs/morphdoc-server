@@ -6,6 +6,16 @@
 
 - 规划后续扩展里程碑：M05（Redis/S3 分布式适配器与 Webhook 回调）、多页 PNG/WebP 截图输出插件。
 
+## [0.4.1] - 2026-12-10
+
+### 新增
+
+- 新增受校验字体包目录加载支持（环境变量 `FONT_PACK_ROOT` 及 `ServiceConfig.fontPackRoot`），对 `<packId>/<version>/font-pack.json` 执行防越界、防符号链接、字节长度与 SHA-256 校验；匹配成功的字面自动向内嵌渲染页面注入回环 WOFF2 `@font-face`（`GET /renderer/assets/font-packs/:packId/:packVersion/:faceId/web`）并向 DOCX 嵌入字体包 TTF。
+
+### 修复
+
+- 修复 `Release` 容器冒烟工作流在轻量标准变体 DOCX 503 检查后的 Shell `echo` 命令误写问题。
+
 ## [0.4.0] - 2026-12-10
 
 ### 新增
