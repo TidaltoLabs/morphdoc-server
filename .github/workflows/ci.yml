@@ -21,6 +21,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm peers check
+      - run: pnpm exec playwright-core install --with-deps chromium
       - run: pnpm run check
       - run: pnpm run smoke

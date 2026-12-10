@@ -41,7 +41,7 @@ jobs:
           node .github/scripts/release-check.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-notes.md"
       - run: pnpm install --frozen-lockfile
       - run: pnpm peers check
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright-core install --with-deps chromium
       - run: pnpm run check
       - run: pnpm run smoke
       - name: Pack release tarball
