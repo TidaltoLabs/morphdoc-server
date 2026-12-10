@@ -35,6 +35,8 @@ const DEV_BROWSER_CANDIDATES = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 ];
 
+export type BrowserPoolState = "cold" | "starting" | "ready" | "idle" | "closed";
+
 export interface IsolatedContextOutcome<T> {
   result: T;
   blockedRequests: number;
@@ -45,6 +47,8 @@ export class BrowserPool {
   private launching: Promise<Browser> | null = null;
   private activeContexts = 0;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private state: BrowserPoolState = "cold";
+  private hasStartedOnce = false;
 
   constructor(private readonly config: ServiceConfig) {}
 
@@ -57,43 +61,75 @@ export class BrowserPool {
 
   private scheduleIdleRecycle(): void {
     this.clearIdleTimer();
-    if (this.activeContexts > 0 || !this.browser) {
+    if (this.activeContexts > 0 || !this.browser || this.state === "closed") {
       return;
     }
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
-      if (this.activeContexts === 0 && this.browser) {
+      if (this.activeContexts === 0 && this.browser && this.state !== "closed") {
         const stale = this.browser;
         this.browser = null;
+        this.state = "idle";
         void stale.close().catch(() => undefined);
       }
     }, this.config.browserIdleRecycleMs);
     this.idleTimer.unref();
   }
 
+  getState(): BrowserPoolState {
+    if (this.state === "ready" && !(this.browser && this.browser.isConnected())) {
+      return this.hasStartedOnce ? "idle" : "cold";
+    }
+    return this.state;
+  }
+
   isReady(): boolean {
     return Boolean(this.browser && this.browser.isConnected());
   }
 
+  /** 对就绪探针判定服务可承接流量：活跃就绪或已成功启动并空闲休眠均视为就绪 */
+  isReadyForTraffic(): boolean {
+    const current = this.getState();
+    return current === "ready" || current === "idle";
+  }
+
   async ensureStarted(): Promise<Browser> {
+    if (this.state === "closed") {
+      throw new Error("浏览器实例池已关闭");
+    }
     this.clearIdleTimer();
     if (this.browser && this.browser.isConnected()) {
+      this.state = "ready";
       return this.browser;
     }
     if (this.launching) {
       return this.launching;
     }
 
+    this.state = "starting";
     this.launching = this.launchBrowser()
       .then((instance) => {
         this.browser = instance;
+        this.hasStartedOnce = true;
+        if (this.state !== "closed") {
+          this.state = "ready";
+        }
         instance.on("disconnected", () => {
           if (this.browser === instance) {
             this.browser = null;
           }
+          if (this.state !== "closed" && this.state !== "idle") {
+            this.state = this.hasStartedOnce ? "idle" : "cold";
+          }
           this.clearIdleTimer();
         });
         return instance;
+      })
+      .catch((error) => {
+        if (this.state !== "closed") {
+          this.state = this.hasStartedOnce ? "idle" : "cold";
+        }
+        throw error;
       })
       .finally(() => {
         this.launching = null;
@@ -226,6 +262,7 @@ export class BrowserPool {
   }
 
   async close(): Promise<void> {
+    this.state = "closed";
     this.clearIdleTimer();
     if (this.launching) {
       await this.launching.catch(() => null);

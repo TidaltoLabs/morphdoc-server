@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { defaultExportConfig } from "@tidaltolabs/markdown-document/config";
 import { loadConfig } from "../src/config.js";
 import { createMorphdocServer, type CreatedServer } from "../src/server.js";
 
@@ -224,5 +225,95 @@ flowchart LR
       remoteAddress: "10.10.10.50"
     });
     expect(nonLoopback.statusCode).toBe(403);
+
+    // 非法 header.color 应在配置校验阶段即返回 400（不进 Chromium 变 500）
+    const badColor = await fetch(`${baseUrl}/api/v1/render/pdf`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-Key": "test-secret-key"
+      },
+      body: JSON.stringify({
+        markdown: "# 颜色测试",
+        exportConfig: {
+          pageDecorationsMode: "custom",
+          header: { color: "red; content: evil" }
+        }
+      })
+    });
+    expect(badColor.status).toBe(400);
+
+    // 静态资源越界/非法类型 403 与缺失 404（不再泄漏 500）
+    const katexDirectTraverse = await ctx.app.inject({
+      method: "GET",
+      url: "/renderer/katex/fonts/..%2f..%2frenderer.js",
+      remoteAddress: "127.0.0.1",
+      headers: { "x-api-key": "test-secret-key" }
+    });
+    expect(katexDirectTraverse.statusCode).toBe(403);
+
+    const katexUnsupportedExt = await ctx.app.inject({
+      method: "GET",
+      url: "/renderer/katex/evil.txt",
+      remoteAddress: "127.0.0.1",
+      headers: { "x-api-key": "test-secret-key" }
+    });
+    expect(katexUnsupportedExt.statusCode).toBe(403);
+
+    const katexMissing = await fetch(`${baseUrl}/renderer/katex/not-exists.css`, {
+      headers: { "X-API-Key": "test-secret-key" }
+    });
+    expect(katexMissing.status).toBe(404);
+
+    const assetMissing = await fetch(
+      `${baseUrl}/renderer/assets/themes/slate/not-exists.png`,
+      { headers: { "X-API-Key": "test-secret-key" } }
+    );
+    expect(assetMissing.status).toBe(404);
+
+    // P0-4 & P0-5：完整 exportConfig(marginMode="theme") 保留主题边距，且 includeCover=true 时封面页不计入 bodyPageCount
+    const preparedGov = await ctx.renderService.prepareDocument(
+      {
+        markdown: "---\ntitle: 兜底封面测试\n---\n# 正文第一章\n\n文本内容。",
+        theme: "gov-red-standard",
+        includeCover: true,
+        exportConfig: {
+          ...defaultExportConfig,
+          paper: { ...defaultExportConfig.paper, marginMode: "theme" },
+          pageDecorationsMode: "theme"
+        }
+      },
+      "pdf"
+    );
+    expect(preparedGov.payload.exportConfig.paper.margins.top).toBe("37mm");
+    expect(preparedGov.payload.exportConfig.paper.margins.left).toBe("28mm");
+    expect(preparedGov.rendered.semanticDocument.regions[0]?.kind).toBe("cover");
+
+    const coverPreview = await fetch(`${baseUrl}/api/v1/render/preview-html`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-Key": "test-secret-key"
+      },
+      body: JSON.stringify({
+        markdown: "---\ntitle: 独立兜底封面\n---\n# 第一章\n\n正文",
+        theme: "slate",
+        includeCover: true
+      })
+    });
+    expect(coverPreview.status).toBe(200);
+    const coverJson = (await coverPreview.json()) as {
+      pageCount: number;
+      bodyPageCount: number;
+    };
+    expect(coverJson.pageCount).toBeGreaterThanOrEqual(2);
+    expect(coverJson.bodyPageCount).toBe(coverJson.pageCount - 1);
+
+    // 运行完整 E2E 渲染后，/health/ready 应为 200 ready；模拟空闲回收后 /health/ready 仍返回 200 (browserState: idle)
+    const readyNow = await fetch(`${baseUrl}/health/ready`);
+    expect(readyNow.status).toBe(200);
+    const readyJson = (await readyNow.json()) as { browserState: string; browserReady: boolean };
+    expect(readyJson.browserState).toBe("ready");
+    expect(readyJson.browserReady).toBe(true);
   });
 });

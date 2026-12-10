@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BUILTIN_THEME_IDS,
+  ThemeAssetForbiddenError,
+  ThemeAssetNotFoundError,
   ThemeRegistry,
   UnsupportedThemeError
 } from "../src/themes/theme-registry.js";
@@ -110,7 +112,14 @@ describe("themes/theme-registry 15套内置与本地扩展主题", () => {
     const customBundle = await registry.resolveThemeBundle("custom-aurora");
     expect(customBundle.css).toContain("#0f172a");
 
-    await expect(registry.readAsset("custom-aurora", "../secret.png")).rejects.toThrow();
-    await expect(registry.readAsset("custom-aurora", "escape.png")).rejects.toThrow();
+    await expect(registry.readAsset("custom-aurora", "../secret.png")).rejects.toBeInstanceOf(
+      ThemeAssetForbiddenError
+    );
+    await expect(registry.readAsset("custom-aurora", "escape.png")).rejects.toBeInstanceOf(
+      ThemeAssetForbiddenError
+    );
+    await expect(registry.readAsset("custom-aurora", "missing.png")).rejects.toBeInstanceOf(
+      ThemeAssetNotFoundError
+    );
   });
 });

@@ -6,8 +6,8 @@
  * - `/renderer/*` 仅向本机回环请求提供（受严格 CSP 与路径越界保护）。
  */
 import { existsSync, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { dirname, extname, resolve } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   EXPORT_CONFIG_VERSION,
@@ -32,6 +32,7 @@ import {
   JobNotFoundError,
   isTerminalJobStatus
 } from "./jobs/job-coordinator.js";
+import type { JobProgressEvent } from "./ports/event-bus.js";
 import { ArtifactCapacityError } from "./ports/artifact-store.js";
 import { JobStoreFullError } from "./ports/job-store.js";
 import { BrowserPool } from "./runtime/browser-pool.js";
@@ -42,9 +43,17 @@ import {
   shouldWarnUnauthenticatedExpose,
   verifyApiKey
 } from "./security/auth.js";
-import { createImageResolver } from "./security/image-resolver.js";
+import {
+  MAXIMUM_TOTAL_IMAGE_BYTES,
+  createImageResolver
+} from "./security/image-resolver.js";
 import { isLoopbackAddress } from "./security/ssrf-guard.js";
-import { ThemeRegistry, UnsupportedThemeError } from "./themes/theme-registry.js";
+import {
+  ThemeAssetForbiddenError,
+  ThemeAssetNotFoundError,
+  ThemeRegistry,
+  UnsupportedThemeError
+} from "./themes/theme-registry.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const compiledRendererDir = resolve(__dirname, "renderer");
@@ -113,6 +122,16 @@ function formatServerTiming(timings: Record<string, number>, totalMs: number): s
 export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
   const { config } = deps;
   const rendererDir = deps.rendererDir ?? defaultRendererDir;
+
+  // 先初始化 Fastify 实例，确保 ThemeRegistry 告警回调可安全访问 app.log
+  const app = Fastify({
+    logger: deps.logger ?? false,
+    bodyLimit:
+      config.maxMarkdownBytes +
+      Math.ceil((MAXIMUM_TOTAL_IMAGE_BYTES * 4) / 3) +
+      2 * 1024 * 1024
+  });
+
   const pool = deps.pool ?? new BrowserPool(config);
   const gate =
     deps.gate ?? new ConcurrencyGate(config.pdfConcurrency, config.pdfMaxQueue);
@@ -141,11 +160,6 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     pool
   });
   const storage = deps.storage ?? createStorageRuntime(config);
-
-  const app = Fastify({
-    logger: deps.logger ?? false,
-    bodyLimit: config.maxMarkdownBytes + 16 * 1024 * 1024
-  });
 
   if (shouldWarnUnauthenticatedExpose(config)) {
     app.log.warn(
@@ -234,7 +248,8 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       status: "ok",
       service: "morphdoc-server",
       version: packageVersion,
-      browserReady: pool.isReady(),
+      browserState: pool.getState(),
+      browserReady: pool.isReadyForTraffic(),
       gate: gate.getStats(),
       themesCount: list.length,
       formats: renderService.formats.listFormats(),
@@ -252,16 +267,20 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
   }));
 
   app.get("/health/ready", async (_request, reply) => {
-    if (!pool.isReady()) {
+    const browserState = pool.getState();
+    const ready = pool.isReadyForTraffic();
+    if (!ready) {
       return reply.code(503).send({
         status: "not_ready",
         service: "morphdoc-server",
+        browserState,
         browserReady: false
       });
     }
     return {
       status: "ok",
       service: "morphdoc-server",
+      browserState,
       browserReady: true
     };
   });
@@ -324,19 +343,48 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
         return reply.code(403).send({ code: 403, message: "内部渲染资源仅允许本机回环访问" });
       }
       const rel = request.params["*"] ?? "";
-      if (!rel || rel.includes("..") || rel.includes("\0") || rel.startsWith("/")) {
+      if (
+        !rel ||
+        isAbsolute(rel) ||
+        rel.includes("\0") ||
+        rel.split(/[\\/]/).includes("..")
+      ) {
         return reply.code(403).send({ code: 403, message: "非法资源路径" });
       }
-      const katexRoot = resolve(rendererDir, "katex");
-      const target = resolve(katexRoot, rel);
-      if (!target.startsWith(`${katexRoot}/`) && target !== katexRoot) {
+      const katexDir = resolve(rendererDir, "katex");
+      let realKatexRoot: string;
+      try {
+        realKatexRoot = await realpath(katexDir);
+      } catch {
+        return reply.code(404).send({ code: 404, message: "未找到 KaTeX 资源" });
+      }
+      const target = resolve(realKatexRoot, rel);
+      const targetRel = relative(realKatexRoot, target);
+      if (targetRel.startsWith(`..${sep}`) || targetRel === ".." || isAbsolute(targetRel)) {
         return reply.code(403).send({ code: 403, message: "非法资源路径" });
       }
       const contentType = KATEX_MIME[extname(target).toLowerCase()];
-      if (!contentType || !existsSync(target)) {
+      if (!contentType) {
+        return reply.code(403).send({ code: 403, message: "不支持的资源文件类型" });
+      }
+      let realTarget: string;
+      try {
+        realTarget = await realpath(target);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+          return reply.code(404).send({ code: 404, message: "未找到 KaTeX 资源" });
+        }
+        throw err;
+      }
+      const realRel = relative(realKatexRoot, realTarget);
+      if (realRel.startsWith(`..${sep}`) || realRel === ".." || isAbsolute(realRel)) {
+        return reply.code(403).send({ code: 403, message: "非法资源符号链接" });
+      }
+      const targetStat = await stat(realTarget);
+      if (!targetStat.isFile()) {
         return reply.code(404).send({ code: 404, message: "未找到 KaTeX 资源" });
       }
-      return reply.type(contentType).send(await readFile(target));
+      return reply.type(contentType).send(await readFile(realTarget));
     }
   );
 
@@ -452,20 +500,18 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
   app.get<{ Params: { jobId: string } }>(
     "/api/v1/jobs/:jobId/events",
     async (request, reply) => {
-      const { record, history, unsubscribe } = await jobs.subscribeEvents(
-        request.params.jobId,
-        (event) => {
-          if (reply.raw.destroyed || reply.raw.writableEnded) {
-            return;
-          }
-          reply.raw.write(`id: ${event.seq}\nevent: job_progress\ndata: ${JSON.stringify(event)}\n\n`);
-          if (isTerminalJobStatus(event.status)) {
-            cleanup();
-            reply.raw.end();
-          }
-        }
-      );
+      // 1. 先检查任务是否存在，404 走标准 JSON 错误分支后再劫持响应流
+      await jobs.getJob(request.params.jobId);
 
+      const lastEventIdHeader = request.headers["last-event-id"];
+      const parsedAfterSeq =
+        typeof lastEventIdHeader === "string"
+          ? Number.parseInt(lastEventIdHeader.trim(), 10)
+          : Number.NaN;
+      let lastSentSeq =
+        Number.isInteger(parsedAfterSeq) && parsedAfterSeq >= 0 ? parsedAfterSeq : -1;
+
+      // 2. 先劫持并输出响应头、声明心跳变量与 cleanup，杜绝 TDZ 与 headers-sent 竞态
       reply.hijack();
       reply.raw.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
@@ -475,27 +521,75 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       });
 
       let cleaned = false;
-      const heartbeat = setInterval(() => {
-        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
-          reply.raw.write(": heartbeat\n\n");
-        }
-      }, 15_000);
-      heartbeat.unref();
+      let replaying = true;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      let unsubscribe = () => {};
+      const pendingLive: JobProgressEvent[] = [];
 
-      function cleanup() {
+      const cleanup = () => {
         if (cleaned) return;
         cleaned = true;
-        clearInterval(heartbeat);
+        if (heartbeat !== null) {
+          clearInterval(heartbeat);
+          heartbeat = null;
+        }
         unsubscribe();
-      }
+      };
+
+      const writeEvent = (ev: JobProgressEvent): boolean => {
+        if (cleaned || reply.raw.destroyed || reply.raw.writableEnded) {
+          return false;
+        }
+        if (ev.seq <= lastSentSeq) {
+          return false;
+        }
+        lastSentSeq = ev.seq;
+        reply.raw.write(
+          `id: ${ev.seq}\nevent: job_progress\ndata: ${JSON.stringify(ev)}\n\n`
+        );
+        if (isTerminalJobStatus(ev.status)) {
+          cleanup();
+          reply.raw.end();
+          return true;
+        }
+        return false;
+      };
 
       request.raw.once("close", cleanup);
 
+      // 3. 回放期间先将实时事件暂存队列，确保严格按 seq 去重且不乱序
+      let subscription;
+      try {
+        subscription = await jobs.subscribeEvents(request.params.jobId, (event) => {
+          if (replaying) {
+            pendingLive.push(event);
+            return;
+          }
+          writeEvent(event);
+        });
+      } catch (err) {
+        cleanup();
+        if (!reply.raw.writableEnded) {
+          reply.raw.end();
+        }
+        throw err;
+      }
+
+      unsubscribe = subscription.unsubscribe;
+      if (cleaned || request.raw.destroyed) {
+        cleanup();
+        return;
+      }
+
+      const { record, history } = subscription;
       if (history.length > 0) {
         for (const ev of history) {
-          reply.raw.write(`id: ${ev.seq}\nevent: job_progress\ndata: ${JSON.stringify(ev)}\n\n`);
+          if (writeEvent(ev)) {
+            return;
+          }
         }
-      } else {
+      } else if (lastSentSeq < 0 && !reply.raw.destroyed && !reply.raw.writableEnded) {
+        lastSentSeq = 0;
         const snapshot = {
           seq: 0,
           jobId: record.jobId,
@@ -505,13 +599,35 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
           message: record.message,
           timestamp: record.updatedAt
         };
-        reply.raw.write(`id: 0\nevent: job_progress\ndata: ${JSON.stringify(snapshot)}\n\n`);
+        reply.raw.write(
+          `id: 0\nevent: job_progress\ndata: ${JSON.stringify(snapshot)}\n\n`
+        );
       }
+
+      // 刷出订阅与回放窗口期积累的实时事件
+      pendingLive.sort((a, b) => a.seq - b.seq);
+      for (const liveEv of pendingLive) {
+        if (writeEvent(liveEv)) {
+          return;
+        }
+      }
+      pendingLive.length = 0;
+      replaying = false;
 
       if (isTerminalJobStatus(record.status)) {
         cleanup();
-        reply.raw.end();
+        if (!reply.raw.writableEnded) {
+          reply.raw.end();
+        }
+        return;
       }
+
+      heartbeat = setInterval(() => {
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+          reply.raw.write(": heartbeat\n\n");
+        }
+      }, 15_000);
+      heartbeat.unref();
     }
   );
 
@@ -531,18 +647,27 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       );
       const encodedName = encodeRfc5987(entry.fileName);
       const summary = record.artifact;
+      const asciiFallback = entry.contentType.includes("html")
+        ? "document.html"
+        : "document.pdf";
 
       return reply
         .code(200)
         .header("Content-Type", entry.contentType)
         .header(
           "Content-Disposition",
-          `attachment; filename="artifact"; filename*=UTF-8''${encodedName}`
+          `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`
         )
         .header("Cache-Control", "no-store")
         .header("X-Job-Id", record.jobId)
         .header("X-Page-Count", String(summary?.pageCount ?? 1))
+        .header(
+          "X-Body-Page-Count",
+          String(summary?.bodyPageCount ?? summary?.pageCount ?? 1)
+        )
+        .header("X-Render-Ms", String(summary?.renderMs ?? 0))
         .header("X-Theme-Id", summary?.themeId ?? config.defaultThemeId)
+        .header("X-Blocked-Requests", String(summary?.blockedRequests ?? 0))
         .send(data);
     }
   );
@@ -572,10 +697,17 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
         message: error.message
       });
     }
-    if (error instanceof JobNotFoundError) {
+    if (error instanceof ThemeAssetForbiddenError) {
+      return reply.code(403).send({
+        code: 403,
+        error: "FORBIDDEN",
+        message: error.message
+      });
+    }
+    if (error instanceof JobNotFoundError || error instanceof ThemeAssetNotFoundError) {
       return reply.code(404).send({
         code: 404,
-        error: "JOB_NOT_FOUND",
+        error: error instanceof JobNotFoundError ? "JOB_NOT_FOUND" : "NOT_FOUND",
         message: error.message
       });
     }

@@ -91,6 +91,7 @@ RUN mkdir -p /app /tmp/morphdoc-artifacts && chown node:node /app /tmp/morphdoc-
     && chown -R node:node /ms-playwright
 
 COPY --from=builder --chown=node:node /app/package.json ./
+COPY --chown=node:node LICENSE NOTICE ./
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/dist ./dist
 

@@ -40,7 +40,7 @@ describe("M02 真实 Chromium 异步任务、SSE 过程观测与取消集成测�
     expect(created.jobId).toMatch(/^job_/);
     expect(submitResp.headers.get("location")).toBe(`/api/v1/jobs/${created.jobId}`);
 
-    // 消费 SSE 事件流，验证至少收到阶段变化及最终 completed 事件
+    // 消费 SSE 事件流，验证至少收到阶段变化及最终 completed 事件且 seq 严格递增
     const sseResp = await fetch(`${baseUrl}/api/v1/jobs/${created.jobId}/events`);
     expect(sseResp.status).toBe(200);
     expect(sseResp.headers.get("content-type")).toContain("text/event-stream");
@@ -48,6 +48,18 @@ describe("M02 真实 Chromium 异步任务、SSE 过程观测与取消集成测�
     const stages = Array.from(sseBody.matchAll(/"stage":"([^"]+)"/g)).map((m) => m[1]);
     expect(stages).toContain("completed");
     expect(stages.some((s) => s === "paginating" || s === "printing")).toBe(true);
+
+    const seqs = Array.from(sseBody.matchAll(/"seq":(\d+)/g)).map((m) => Number(m[1]));
+    for (let i = 1; i < seqs.length; i += 1) {
+      expect(seqs[i]!).toBeGreaterThan(seqs[i - 1]!);
+    }
+
+    // 使用 Last-Event-ID 断线重连已完结任务最后 seq：不再重复推送历史帧且流干净结束
+    const replayNothing = await fetch(`${baseUrl}/api/v1/jobs/${created.jobId}/events`, {
+      headers: { "Last-Event-ID": String(seqs.at(-1) ?? 0) }
+    });
+    expect(replayNothing.status).toBe(200);
+    expect(await replayNothing.text()).toBe("");
 
     // 查询任务最终状态
     const statusResp = await fetch(`${baseUrl}/api/v1/jobs/${created.jobId}`);
@@ -61,12 +73,76 @@ describe("M02 真实 Chromium 异步任务、SSE 过程观测与取消集成测�
     expect(statusJson.progress).toBe(100);
     expect(statusJson.artifact?.pageCount).toBeGreaterThanOrEqual(1);
 
-    // 下载成品 PDF
+    // 下载成品 PDF 并校验文件名与统计头
     const artResp = await fetch(`${baseUrl}/api/v1/jobs/${created.jobId}/artifact`);
     expect(artResp.status).toBe(200);
     expect(artResp.headers.get("content-type")).toContain("application/pdf");
+    expect(artResp.headers.get("content-disposition")).toContain('filename="document.pdf"');
+    expect(Number(artResp.headers.get("x-body-page-count"))).toBeGreaterThanOrEqual(1);
+    expect(artResp.headers.get("x-render-ms")).not.toBeNull();
+    expect(artResp.headers.get("x-blocked-requests")).toBe("0");
     const pdfBuf = Buffer.from(await artResp.arrayBuffer());
     expect(pdfBuf.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+  });
+
+  it("preview-html 异步阶段严格单调（printing 不早于 paginating）且队列满前置返回 429", async () => {
+    const first = await fetch(`${baseUrl}/api/v1/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        markdown: "# 阶段时序验证\n\n正文内容。",
+        format: "preview-html"
+      })
+    });
+    expect(first.status).toBe(202);
+    const { jobId: previewJobId } = (await first.json()) as { jobId: string };
+    const sseText = await (await fetch(`${baseUrl}/api/v1/jobs/${previewJobId}/events`)).text();
+    const stages = Array.from(sseText.matchAll(/"stage":"([^"]+)"/g)).map((m) => m[1]);
+    const pagIdx = stages.indexOf("paginating");
+    const printIdx = stages.indexOf("printing");
+    expect(pagIdx).toBeGreaterThanOrEqual(0);
+    expect(printIdx).toBeGreaterThan(pagIdx);
+
+    const art = await fetch(`${baseUrl}/api/v1/jobs/${previewJobId}/artifact`);
+    expect(art.status).toBe(200);
+    expect(art.headers.get("content-disposition")).toContain('filename="document.html"');
+
+    // 验证满队列（maxConcurrent=1 + maxQueue=1 => 容量 2）前置返回 429 QUEUE_FULL
+    const tightConfig = loadConfig({
+      HOST: "127.0.0.1",
+      PORT: "0",
+      PDF_CONCURRENCY: "1",
+      PDF_MAX_QUEUE: "1",
+      PDF_TIMEOUT_MS: "30000"
+    });
+    const tightCtx = createMorphdocServer({ config: tightConfig, logger: false });
+    await tightCtx.app.listen({ host: "127.0.0.1", port: 0 });
+    const tightUrl = tightCtx.getLoopbackOrigin();
+    try {
+      const r1 = await fetch(`${tightUrl}/api/v1/jobs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown: "# J1", format: "pdf" })
+      });
+      const r2 = await fetch(`${tightUrl}/api/v1/jobs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown: "# J2", format: "pdf" })
+      });
+      const r3 = await fetch(`${tightUrl}/api/v1/jobs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown: "# J3", format: "pdf" })
+      });
+      expect(r1.status).toBe(202);
+      expect(r2.status).toBe(202);
+      expect(r3.status).toBe(429);
+      expect(r3.headers.get("retry-after")).toBe("5");
+      const r3Json = (await r3.json()) as { error: string };
+      expect(r3Json.error).toBe("QUEUE_FULL");
+    } finally {
+      await tightCtx.app.close();
+    }
   });
 
   it("支持 consumeOnce 阅后即焚与 preview-html 异步产物输出", async () => {

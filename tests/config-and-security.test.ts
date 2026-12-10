@@ -18,8 +18,10 @@ import {
   isPrivateIpv4,
   isRemoteImageUrlAllowed,
   normalizeAssetPath,
+  parseAndValidateDataImageUri,
   parseUploadedResources
 } from "../src/security/image-resolver.js";
+import { OutputFormatRegistry, UnsupportedFormatError } from "../src/formats/output-format.js";
 import {
   inspectRendererRequestUrl,
   isLoopbackAddress
@@ -133,8 +135,15 @@ describe("security/image-resolver 白名单与防 SSRF 图片解析", () => {
     expect(isPrivateIpv4("169.254.169.254")).toBe(true);
     expect(isPrivateIpv4("8.8.8.8")).toBe(false);
     expect(isPrivateIpAddress("::1")).toBe(true);
+    expect(isPrivateIpAddress("[::1]")).toBe(true);
+    expect(isPrivateIpAddress("[fe80::1%eth0]")).toBe(true);
+    expect(isPrivateIpAddress("fd12:3456::1")).toBe(true);
     expect(isPrivateIpAddress("::ffff:192.168.1.1")).toBe(true);
+    expect(isPrivateIpAddress("::ffff:7f00:1")).toBe(true);
+    expect(isPrivateIpAddress("[0:0:0:0:0:ffff:7f00:1]")).toBe(true);
+    expect(isPrivateIpAddress("64:ff9b::10.0.0.1")).toBe(true);
     expect(isPrivateIpAddress("2606:4700:4700::1111")).toBe(false);
+    expect(isPrivateIpAddress("[2606:4700:4700::1111]")).toBe(false);
 
     expect(
       isRemoteImageUrlAllowed("https://cdn.example.com/a.png", {
@@ -172,7 +181,13 @@ describe("security/image-resolver 白名单与防 SSRF 图片解析", () => {
     expect(detectImageContentType(Buffer.from("RIFF1234WEBP"))).toBe("image/webp");
     expect(detectImageContentType(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'))).toBe("image/svg+xml");
     expect(() => detectImageContentType(Buffer.from("<svg><script>alert(1)</script></svg>"))).toThrow();
+    expect(() => detectImageContentType(Buffer.from('<svg><a xlink:href="https://evil.com"/></svg>'))).toThrow();
     expect(() => detectImageContentType(Buffer.from("plain text"))).toThrow();
+
+    expect(() => parseAndValidateDataImageUri("data:text/html,<script>alert(1)</script>")).toThrow();
+    expect(() => parseAndValidateDataImageUri("data:image/png;base64,PHN2Zz48L3N2Zz4=")).toThrow();
+    const okDataImg = parseAndValidateDataImageUri(`data:image/png;base64,${png.toString("base64")}`);
+    expect(okDataImg.contentType).toBe("image/png");
 
     expect(normalizeAssetPath("./sub/pic.png?v=1")).toBe("sub/pic.png");
     expect(() => normalizeAssetPath("../secret.png")).toThrow();
@@ -222,6 +237,37 @@ describe("security/image-resolver 白名单与防 SSRF 图片解析", () => {
       )
     ).rejects.toThrow(/非公网/);
 
+    await expect(
+      downloadRemoteImage(
+        "http://[::ffff:7f00:1]/secret.png",
+        {
+          enabled: true,
+          allowlist: "*",
+          allowPrivateIp: false,
+          timeoutMs: 5000
+        },
+        async () => new Response(pngBytes, { status: 200 }),
+        publicDns
+      )
+    ).rejects.toThrow(/非公网/);
+
+    const abortCtrl = new AbortController();
+    abortCtrl.abort(new Error("外层请求已取消"));
+    await expect(
+      downloadRemoteImage(
+        "https://cdn.example.com/a.png",
+        {
+          enabled: true,
+          allowlist: "*",
+          allowPrivateIp: false,
+          timeoutMs: 5000
+        },
+        async () => new Response(pngBytes, { status: 200 }),
+        publicDns,
+        abortCtrl.signal
+      )
+    ).rejects.toThrow(/外层请求已取消/);
+
     const resolver = createImageResolver({
       policy: {
         enabled: true,
@@ -231,14 +277,27 @@ describe("security/image-resolver 白名单与防 SSRF 图片解析", () => {
       },
       remoteLoader: async () => ({ content: pngBytes, contentType: "image/png" })
     });
+    const safeDataUri = `data:image/png;base64,${pngBytes.toString("base64")}`;
+    // markdown-it 默认允许 png/jpeg/gif/webp data URI，测试伪造 MIME 内嵌 SVG 脚本被安全拦截
+    const spoofedMimeSvgUri = `data:image/png;base64,${Buffer.from("<svg><foreignObject><script>alert(1)</script></foreignObject></svg>").toString("base64")}`;
+    expect(() =>
+      parseAndValidateDataImageUri(
+        `data:image/svg+xml;base64,${Buffer.from("<svg><script>alert(1)</script></svg>").toString("base64")}`
+      )
+    ).toThrow();
     const res = await resolver(
-      "![ok](https://cdn.example.com/a.png)\n![blocked](https://other.com/b.png)\n![local](./up.png)",
+      `![ok](https://cdn.example.com/a.png)\n![blocked](https://other.com/b.png)\n![local](./up.png)\n![good-data](${safeDataUri})\n![bad-svg](${spoofedMimeSvgUri})`,
       [{ path: "./up.png", data: pngBytes.toString("base64") }]
     );
     expect(res.sources.get("https://cdn.example.com/a.png")).toMatch(/^data:image\/png;base64,/);
     expect(res.sources.get("./up.png")).toMatch(/^data:image\/png;base64,/);
-    expect(res.warnings.length).toBe(1);
+    expect(res.sources.get(safeDataUri)).toMatch(/^data:image\/png;base64,/);
+    expect(res.warnings).toHaveLength(2);
     expect(res.sources.get("https://other.com/b.png")).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(res.sources.get(spoofedMimeSvgUri)).toMatch(/^data:image\/svg\+xml;base64,/);
+
+    const fmtReg = new OutputFormatRegistry();
+    expect(() => fmtReg.get("docx")).toThrow(UnsupportedFormatError);
   });
 });
 

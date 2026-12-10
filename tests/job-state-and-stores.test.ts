@@ -11,6 +11,7 @@ import {
   canTransitionJobStatus,
   isTerminalJobStatus
 } from "../src/jobs/job-coordinator.js";
+import { BrowserPool } from "../src/runtime/browser-pool.js";
 import { ArtifactCapacityError } from "../src/ports/artifact-store.js";
 import { JobStoreFullError, type JobStatus, type RenderJobRecord } from "../src/ports/job-store.js";
 
@@ -42,13 +43,15 @@ function makeRecord(id: string, status: JobStatus, expiresAtMs: number): RenderJ
 }
 
 describe("jobs 状态机约束", () => {
-  it("严格校验单向状态迁移并识别终态", () => {
+  it("严格校验单向状态迁移并识别终态", async () => {
     expect(canTransitionJobStatus("queued", "running")).toBe(true);
+    expect(canTransitionJobStatus("running", "running")).toBe(true);
     expect(canTransitionJobStatus("queued", "cancelled")).toBe(true);
     expect(canTransitionJobStatus("running", "completed")).toBe(true);
     expect(canTransitionJobStatus("running", "failed")).toBe(true);
     expect(canTransitionJobStatus("completed", "expired")).toBe(true);
-    expect(canTransitionJobStatus("completed", "completed")).toBe(true);
+    expect(canTransitionJobStatus("completed", "completed")).toBe(false);
+    expect(canTransitionJobStatus("cancelled", "cancelled")).toBe(false);
 
     expect(canTransitionJobStatus("completed", "running")).toBe(false);
     expect(canTransitionJobStatus("cancelled", "completed")).toBe(false);
@@ -60,6 +63,18 @@ describe("jobs 状态机约束", () => {
     expect(isTerminalJobStatus("failed")).toBe(true);
     expect(isTerminalJobStatus("cancelled")).toBe(true);
     expect(isTerminalJobStatus("expired")).toBe(true);
+
+    // 校验 BrowserPool 生命周期状态与空闲回收不导致 /health/ready 失活
+    const pool = new BrowserPool(loadConfig({}));
+    expect(pool.getState()).toBe("cold");
+    expect(pool.isReadyForTraffic()).toBe(false);
+    (pool as unknown as { hasStartedOnce: boolean; state: string }).hasStartedOnce = true;
+    (pool as unknown as { state: string }).state = "idle";
+    expect(pool.getState()).toBe("idle");
+    expect(pool.isReadyForTraffic()).toBe(true);
+    await pool.close();
+    expect(pool.getState()).toBe("closed");
+    expect(pool.isReadyForTraffic()).toBe(false);
   });
 });
 

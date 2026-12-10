@@ -44,8 +44,93 @@ export interface ImageResolutionResult {
 
 export interface ImageResolverOptions {
   policy: RemoteImagePolicy;
-  remoteLoader?: ((url: string, policy: RemoteImagePolicy) => Promise<LoadedImage>) | undefined;
+  remoteLoader?:
+    | ((url: string, policy: RemoteImagePolicy, signal?: AbortSignal) => Promise<LoadedImage>)
+    | undefined;
   dnsLookup?: typeof lookup | undefined;
+}
+
+const ALLOWED_INLINE_DATA_IMAGE_MIME = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/svg+xml"
+]);
+
+/** 去除 URL 主机名中的 IPv6 方括号与可选 Zone ID（如 `[::1]`、`[fe80::1%eth0]`） */
+function stripIpHostFormatting(host: string): string {
+  const trimmed = host.trim();
+  const unbracketed =
+    trimmed.startsWith("[") && trimmed.endsWith("]")
+      ? trimmed.slice(1, -1)
+      : trimmed;
+  const zoneIndex = unbracketed.indexOf("%");
+  return zoneIndex >= 0 ? unbracketed.slice(0, zoneIndex) : unbracketed;
+}
+
+/** 解析 IPv6 地址为 8 个 16-bit 整数分组（支持 `::` 压缩与内嵌 IPv4 尾段） */
+function parseIpv6Groups(address: string): number[] | null {
+  const clean = stripIpHostFormatting(address).toLowerCase();
+  if (!clean || isIP(clean) !== 6) {
+    return null;
+  }
+
+  let working = clean;
+  const lastColon = working.lastIndexOf(":");
+  if (lastColon !== -1 && working.slice(lastColon + 1).includes(".")) {
+    const ipv4Tail = working.slice(lastColon + 1);
+    const octets = ipv4Tail.split(".").map(Number);
+    if (
+      octets.length !== 4 ||
+      octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
+    ) {
+      return null;
+    }
+    const gHigh = (((octets[0] ?? 0) << 8) | (octets[1] ?? 0)).toString(16);
+    const gLow = (((octets[2] ?? 0) << 8) | (octets[3] ?? 0)).toString(16);
+    working = `${working.slice(0, lastColon)}:${gHigh}:${gLow}`;
+  }
+
+  const parts = working.split("::");
+  if (parts.length > 2) {
+    return null;
+  }
+
+  const head = parts[0] ? parts[0].split(":").filter((s) => s.length > 0) : [];
+  const tail = parts[1] ? parts[1].split(":").filter((s) => s.length > 0) : [];
+  const totalProvided = head.length + tail.length;
+  if (
+    (parts.length === 1 && totalProvided !== 8) ||
+    (parts.length === 2 && totalProvided > 8)
+  ) {
+    return null;
+  }
+
+  const missing = parts.length === 2 ? 8 - totalProvided : 0;
+  const hexGroups = [...head, ...Array<string>(missing).fill("0"), ...tail];
+  if (hexGroups.length !== 8) {
+    return null;
+  }
+
+  const groups: number[] = [];
+  for (const hex of hexGroups) {
+    if (!/^[0-9a-f]{1,4}$/u.test(hex)) {
+      return null;
+    }
+    groups.push(Number.parseInt(hex, 16));
+  }
+  return groups;
+}
+
+/** 严格审查 SVG 文本是否包含脚本、嵌入式文档或外部资源拉取 */
+function assertSafeSvgMarkup(svg: string): void {
+  const unsafePattern =
+    /<script\b|<foreignObject\b|<iframe\b|<object\b|<embed\b|<applet\b|<meta\b|<base\b|\son\w+\s*=|(?:xlink:)?href\s*=\s*(?:["']?\s*(?:javascript:|vbscript:|data:text\/html|https?:|\/\/))|\bsrc\s*=\s*(?:["']?\s*(?:javascript:|vbscript:|https?:|\/\/))|@import\b|url\(\s*["']?\s*(?:https?:|\/\/|javascript:|vbscript:)|expression\s*\(/iu;
+  if (unsafePattern.test(svg)) {
+    throw new Error("SVG 包含不安全的脚本、交互事件或外部资源引用");
+  }
 }
 
 /** 判断 IPv4 地址是否属于私网、回环、保留或链路本地段 */
@@ -73,26 +158,51 @@ export function isPrivateIpv4(address: string): boolean {
   );
 }
 
-/** 判断 IPv4 / IPv6 地址是否属于非公网地址 */
+/** 判断 IPv4 / IPv6 地址是否属于非公网地址（含方括号与 IPv4-mapped IPv6 各种编码形式） */
 export function isPrivateIpAddress(address: string): boolean {
-  const normalized = address.toLowerCase();
+  const normalized = stripIpHostFormatting(address).toLowerCase();
   if (isIP(normalized) === 4) {
     return isPrivateIpv4(normalized);
   }
-  if (isIP(normalized) !== 6) {
+  const groups = parseIpv6Groups(normalized);
+  if (!groups) {
     return true;
   }
+
+  const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
+
+  // 未指定地址 :: 与本地回环 ::1
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1)) {
+    return true;
+  }
+  // Unique Local (fc00::/7)、Link-Local (fe80::/10)、Multicast (ff00::/8)
+  if ((g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80 || (g0 & 0xff00) === 0xff00) {
+    return true;
+  }
+  // Discard-Only (0100::/64)、Teredo (2001:0000::/32)、Documentation (2001:db8::/32)
   if (
-    normalized === "::" ||
-    normalized === "::1" ||
-    normalized.startsWith("fc") ||
-    normalized.startsWith("fd") ||
-    /^fe[89ab]/u.test(normalized)
+    (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) ||
+    (g0 === 0x2001 && (g1 === 0x0000 || g1 === 0x0db8))
   ) {
     return true;
   }
-  const mapped = normalized.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/u)?.[1];
-  return mapped ? isPrivateIpv4(mapped) : false;
+
+  const ipv4FromTail = `${(g6 >> 8) & 0xff}.${g6 & 0xff}.${(g7 >> 8) & 0xff}.${g7 & 0xff}`;
+  // IPv4-mapped (::ffff:0:0/96) 与 IPv4-compatible (::/96)
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) {
+    return isPrivateIpv4(ipv4FromTail);
+  }
+  // NAT64 (64:ff9b::/96)
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    return isPrivateIpv4(ipv4FromTail);
+  }
+  // 6to4 (2002::/16)
+  if (g0 === 0x2002) {
+    const ipv4From6to4 = `${(g1 >> 8) & 0xff}.${g1 & 0xff}.${(g2 >> 8) & 0xff}.${g2 & 0xff}`;
+    return isPrivateIpv4(ipv4From6to4);
+  }
+
+  return false;
 }
 
 /**
@@ -200,13 +310,7 @@ export function detectImageContentType(content: Buffer): string {
     .trimStart();
   if (/^(?:<\?xml[\s\S]*?\?>\s*)?<svg[\s>]/iu.test(textPrefix)) {
     const svg = content.toString("utf8");
-    if (
-      /<script\b|<foreignObject\b|\son\w+\s*=|(?:href|src)\s*=\s*["'](?:https?:|\/\/)/iu.test(
-        svg
-      )
-    ) {
-      throw new Error("SVG 包含不安全的脚本或外部资源引用");
-    }
+    assertSafeSvgMarkup(svg);
     return "image/svg+xml";
   }
   throw new Error("资源不是受支持的图片格式");
@@ -249,7 +353,7 @@ async function assertAllowedRemoteTarget(
   if (policy.allowPrivateIp) {
     return;
   }
-  const hostname = url.hostname.toLowerCase();
+  const hostname = stripIpHostFormatting(url.hostname).toLowerCase();
   if (hostname === "localhost" || hostname.endsWith(".localhost")) {
     throw new Error("禁止抓取本地回环地址图片");
   }
@@ -292,15 +396,23 @@ async function readResponseBody(response: Response): Promise<Buffer> {
   return Buffer.concat(chunks, total);
 }
 
-/** 服务端安全抓取远程图片（校验证书/重定向/白名单/私网/体积/魔数） */
+/** 服务端安全抓取远程图片（校验证书/重定向/白名单/私网/体积/魔数，支持外部 AbortSignal） */
 export async function downloadRemoteImage(
   source: string,
   policy: RemoteImagePolicy,
   fetcher: typeof fetch = fetch,
-  dnsLookup: typeof lookup = lookup
+  dnsLookup: typeof lookup = lookup,
+  outerSignal?: AbortSignal
 ): Promise<LoadedImage> {
+  outerSignal?.throwIfAborted();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), policy.timeoutMs);
+  const timer = setTimeout(
+    () => controller.abort(new Error(`远程图片请求超时（超过 ${policy.timeoutMs} ms）`)),
+    policy.timeoutMs
+  );
+  const signal = outerSignal
+    ? AbortSignal.any([outerSignal, controller.signal])
+    : controller.signal;
   try {
     let current = new URL(source);
     for (
@@ -311,10 +423,10 @@ export async function downloadRemoteImage(
       await assertAllowedRemoteTarget(current, policy, dnsLookup);
       const response = await fetcher(current, {
         redirect: "manual",
-        signal: controller.signal,
+        signal,
         headers: {
           accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml",
-          "user-agent": "morphdoc-server/0.1"
+          "user-agent": "morphdoc-server/0.3.0"
         }
       });
       if (
@@ -393,25 +505,75 @@ function imageToDataUrl(image: LoadedImage): string {
   return `data:${image.contentType};base64,${image.content.toString("base64")}`;
 }
 
+/** 解析并安全校验内联 `data:image/*` URI（MIME 白名单、解码体积、魔数与 SVG 脚本过滤） */
+export function parseAndValidateDataImageUri(dataUri: string): LoadedImage {
+  const match = dataUri.match(/^data:([^;,]+)((?:;[^;,]*)*),(.*)$/is);
+  if (!match) {
+    throw new Error("内联 data URI 格式无效");
+  }
+  const declaredMime = (match[1] ?? "").trim().toLowerCase();
+  if (!ALLOWED_INLINE_DATA_IMAGE_MIME.has(declaredMime)) {
+    throw new Error(`不支持的内联 data URI MIME 类型：${declaredMime || "未知"}`);
+  }
+
+  const params = (match[2] ?? "").toLowerCase();
+  const rawPayload = match[3] ?? "";
+  const isBase64 = /(?:^|;)base64(?:$|;)/u.test(params);
+  const maxEncodedChars = isBase64
+    ? Math.ceil((MAXIMUM_IMAGE_BYTES * 4) / 3) + 16
+    : MAXIMUM_IMAGE_BYTES * 3;
+  if (rawPayload.length === 0 || rawPayload.length > maxEncodedChars) {
+    throw new Error("内联图片体积超限或为空");
+  }
+
+  let content: Buffer;
+  if (isBase64) {
+    content = Buffer.from(rawPayload.replace(/\s+/gu, ""), "base64");
+  } else {
+    let decodedText: string;
+    try {
+      decodedText = decodeURIComponent(rawPayload);
+    } catch {
+      throw new Error("内联图片 URL 编码无效");
+    }
+    content = Buffer.from(decodedText, "utf8");
+  }
+
+  if (content.length === 0 || content.length > MAXIMUM_IMAGE_BYTES) {
+    throw new Error("内联图片解码体积超限或为空");
+  }
+
+  const detectedType = detectImageContentType(content);
+  if (detectedType !== declaredMime) {
+    throw new Error(`内联图片实际内容类型（${detectedType}）与声明（${declaredMime}）不匹配`);
+  }
+
+  return { content, contentType: detectedType };
+}
+
 /** 创建受控图片解析器（含请求内素材匹配与按需远程抓取缓存） */
 export function createImageResolver(options: ImageResolverOptions) {
   const dnsLookup = options.dnsLookup ?? lookup;
   const remoteLoader =
     options.remoteLoader ??
-    ((url: string, policy: RemoteImagePolicy) =>
-      downloadRemoteImage(url, policy, fetch, dnsLookup));
+    ((url: string, policy: RemoteImagePolicy, signal?: AbortSignal) =>
+      downloadRemoteImage(url, policy, fetch, dnsLookup, signal));
 
   const remoteCache = new Map<
     string,
     { expiresAt: number; promise: Promise<LoadedImage> }
   >();
 
-  function loadRemoteCached(url: string): Promise<LoadedImage> {
+  function loadRemoteCached(url: string, signal?: AbortSignal): Promise<LoadedImage> {
+    if (signal) {
+      // 有外部请求取消信号时直接透传，避免把单次请求取消污染共享缓存 Promise
+      return remoteLoader(url, options.policy, signal);
+    }
     const cached = remoteCache.get(url);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.promise;
     }
-    const promise = remoteLoader(url, options.policy);
+    const promise = remoteLoader(url, options.policy, undefined);
     remoteCache.set(url, {
       expiresAt: Date.now() + 5 * 60_000,
       promise
@@ -432,8 +594,10 @@ export function createImageResolver(options: ImageResolverOptions) {
 
   return async function resolveImages(
     markdown: string,
-    resources: unknown
+    resources: unknown,
+    signal?: AbortSignal
   ): Promise<ImageResolutionResult> {
+    signal?.throwIfAborted();
     const references = extractMarkdownImageSources(markdown);
     if (references.length > MAXIMUM_IMAGE_COUNT) {
       throw new Error(`图片引用数量不能超过 ${MAXIMUM_IMAGE_COUNT}`);
@@ -444,12 +608,12 @@ export function createImageResolver(options: ImageResolverOptions) {
     let resolvedBytes = 0;
 
     for (const source of references) {
-      if (source.startsWith("data:")) {
-        continue;
-      }
+      signal?.throwIfAborted();
       try {
         let image: LoadedImage;
-        if (/^https?:\/\//iu.test(source)) {
+        if (source.startsWith("data:")) {
+          image = parseAndValidateDataImageUri(source);
+        } else if (/^https?:\/\//iu.test(source)) {
           if (!isRemoteImageUrlAllowed(source, options.policy)) {
             throw new Error(
               options.policy.enabled
@@ -457,7 +621,7 @@ export function createImageResolver(options: ImageResolverOptions) {
                 : "服务端已禁用远程图片抓取"
             );
           }
-          image = await loadRemoteCached(source);
+          image = await loadRemoteCached(source, signal);
         } else {
           const normalized = normalizeAssetPath(source);
           const uploadedImage = uploaded.get(normalized);
@@ -473,8 +637,11 @@ export function createImageResolver(options: ImageResolverOptions) {
         }
         sources.set(source, imageToDataUrl(image));
       } catch (error) {
+        if (signal?.aborted) {
+          throw error;
+        }
         const message = error instanceof Error ? error.message : "未知错误";
-        warnings.push(`图片 ${source} 加载失败：${message}`);
+        warnings.push(`图片 ${source.slice(0, 80)} 加载失败：${message}`);
         sources.set(source, failedImageDataUrl);
       }
     }

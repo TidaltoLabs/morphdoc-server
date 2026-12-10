@@ -11,6 +11,7 @@ import {
   MarkdownDocumentParseError,
   createPagedDocumentPayload,
   normalizeExportConfig,
+  parseDocumentFrontMatter,
   renderMarkdown,
   shorthandRenderOptionsSchema,
   type PagedDocumentPayload,
@@ -121,8 +122,10 @@ export class RenderService {
   async prepareDocument(
     rawInput: unknown,
     target: "pdf" | "preview",
-    onStage?: (stage: RenderStage) => void | Promise<void>
+    onStage?: (stage: RenderStage) => void | Promise<void>,
+    signal?: AbortSignal
   ): Promise<PreparedDocument> {
+    signal?.throwIfAborted();
     const req = renderRequestSchema.parse(rawInput ?? {});
     const bytes = Buffer.byteLength(req.markdown, "utf8");
     if (bytes > this.deps.config.maxMarkdownBytes) {
@@ -131,14 +134,11 @@ export class RenderService {
 
     await onStage?.("parsing");
 
-    // 首次解析前先粗略抽出 Front Matter theme 以配合请求 theme
-    let preliminary;
+    // 仅轻量预解析 Front Matter 与主题字段，避免整篇文档执行两次完整 Markdown 渲染
+    let frontMatter;
     try {
-      preliminary = renderMarkdown(req.markdown, {
-        ...(req.language ? { language: req.language } : {}),
-        breaks: Boolean(req.breaks),
-        enableBlockStyler: Boolean(req.enableBlockStyler),
-        includeFallbackCover: false
+      frontMatter = parseDocumentFrontMatter(req.markdown, {
+        language: req.language
       });
     } catch (err) {
       if (err instanceof MarkdownDocumentParseError) {
@@ -151,7 +151,7 @@ export class RenderService {
     const requestedThemeId =
       req.theme ??
       partialExport?.themeId ??
-      preliminary.frontMatterTheme ??
+      frontMatter.frontMatterTheme ??
       this.deps.config.defaultThemeId;
 
     const themeBundle = await this.deps.themes.resolveThemeBundle(requestedThemeId);
@@ -182,11 +182,15 @@ export class RenderService {
       throw err;
     }
 
+    signal?.throwIfAborted();
     await onStage?.("resolving_assets");
     let resolvedImages;
     try {
-      resolvedImages = await this.deps.imageResolver(req.markdown, req.resources);
+      resolvedImages = await this.deps.imageResolver(req.markdown, req.resources, signal);
     } catch (err) {
+      if (signal?.aborted) {
+        throw err;
+      }
       throw new InvalidRenderParamsError(
         err instanceof Error ? err.message : "图片素材解析失败",
         { cause: err }
@@ -195,27 +199,35 @@ export class RenderService {
 
     const includeFallbackCover =
       req.includeCover ??
-      (themeBundle.summary.defaultCover && Boolean(preliminary.metadata.title));
+      (themeBundle.summary.defaultCover && Boolean(frontMatter.metadata.title));
 
-    const rendered = renderMarkdown(req.markdown, {
-      ...(req.language ? { language: req.language } : {}),
-      imageSourceMap: resolvedImages.sources,
-      warnings: resolvedImages.warnings,
-      breaks: Boolean(req.breaks),
-      enableBlockStyler: Boolean(req.enableBlockStyler),
-      includeFallbackCover
-    });
+    let rendered;
+    try {
+      rendered = renderMarkdown(req.markdown, {
+        ...(req.language ? { language: req.language } : {}),
+        imageSourceMap: resolvedImages.sources,
+        warnings: resolvedImages.warnings,
+        breaks: Boolean(req.breaks),
+        enableBlockStyler: Boolean(req.enableBlockStyler),
+        includeFallbackCover
+      });
+    } catch (err) {
+      if (err instanceof MarkdownDocumentParseError) {
+        throw new InvalidRenderParamsError(err.message, { cause: err });
+      }
+      throw err;
+    }
 
-    // 如未在 exportConfig.metadata 显式填 title/author/language，则以正文元数据兜底
-    if (!exportConfig.metadata.title && rendered.metadata.title) {
-      exportConfig.metadata.title = rendered.metadata.title;
-    }
-    if (!exportConfig.metadata.author && rendered.metadata.author) {
-      exportConfig.metadata.author = rendered.metadata.author;
-    }
-    if (!exportConfig.metadata.language && rendered.metadata.language) {
-      exportConfig.metadata.language = rendered.metadata.language;
-    }
+    // 构造新 metadata 副本做元数据兜底，避免原地修改配置对象
+    const finalExportConfig = {
+      ...exportConfig,
+      metadata: {
+        ...exportConfig.metadata,
+        title: exportConfig.metadata.title || rendered.metadata.title,
+        author: exportConfig.metadata.author || rendered.metadata.author,
+        language: exportConfig.metadata.language || rendered.metadata.language
+      }
+    };
 
     const fileName = resolveSafeFileName(
       req.fileName,
@@ -235,7 +247,7 @@ export class RenderService {
       fileName,
       themeCss: themeBundle.css,
       extraCss,
-      exportConfig,
+      exportConfig: finalExportConfig,
       runtimeOptions: {
         target,
         echartsAutoPolish: Boolean(req.echartsAutoPolish),
@@ -260,7 +272,6 @@ export class RenderService {
   ): Promise<OutputArtifact> {
     const started = performance.now();
     const target = format === "pdf" ? "pdf" : "preview";
-    const prepared = await this.prepareDocument(rawInput, target);
 
     const timeoutController = new AbortController();
     const timer = setTimeout(() => {
@@ -273,6 +284,7 @@ export class RenderService {
 
     let release: (() => void) | null = null;
     try {
+      const prepared = await this.prepareDocument(rawInput, target, undefined, signal);
       release = await this.deps.gate.acquire(signal);
       const handler = this.formats.get(format);
       const artifact = await handler.execute(prepared, {
@@ -439,8 +451,7 @@ export class RenderService {
         async (context) => {
           const page = await context.newPage();
           await this.prepareBrowserPage(page, ctx.baseOrigin, ctx.onStage);
-          await ctx.onStage?.("printing");
-          return page.evaluate(async (payload) => {
+          const evaluated = await page.evaluate(async (payload) => {
             const api = (
               globalThis as unknown as {
                 __MORPHDOC_RENDERER__: {
@@ -450,6 +461,8 @@ export class RenderService {
             ).__MORPHDOC_RENDERER__;
             return api.render(payload);
           }, prepared.payload);
+          await ctx.onStage?.("printing");
+          return evaluated;
         },
         ctx.signal,
         prepared.rendered.metadata.language

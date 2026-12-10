@@ -74,6 +74,22 @@ export class UnsupportedThemeError extends Error {
   }
 }
 
+export class ThemeAssetForbiddenError extends Error {
+  readonly statusCode = 403;
+  constructor(message = "主题资源路径越界或类型不被允许") {
+    super(message);
+    this.name = "ThemeAssetForbiddenError";
+  }
+}
+
+export class ThemeAssetNotFoundError extends Error {
+  readonly statusCode = 404;
+  constructor(message = "未找到指定的主题资源") {
+    super(message);
+    this.name = "ThemeAssetNotFoundError";
+  }
+}
+
 export interface ThemeSummary {
   id: string;
   name: string;
@@ -148,24 +164,34 @@ async function resolveSafeFile(
   relativePath: string
 ): Promise<string> {
   if (
+    !relativePath ||
     isAbsolute(relativePath) ||
     relativePath.includes("\0") ||
     relativePath.split(/[\\/]/).includes("..")
   ) {
-    throw new Error("主题资源路径不安全");
+    throw new ThemeAssetForbiddenError("主题资源路径不安全");
   }
   const realDir = await realpath(directory);
   const candidate = resolve(realDir, relativePath);
   if (!isInsideDirectory(realDir, candidate)) {
-    throw new Error("主题资源路径越界");
+    throw new ThemeAssetForbiddenError("主题资源路径越界");
   }
-  const realCandidate = await realpath(candidate);
+  let realCandidate: string;
+  try {
+    realCandidate = await realpath(candidate);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      throw new ThemeAssetNotFoundError("主题资源不存在");
+    }
+    throw error;
+  }
   if (!isInsideDirectory(realDir, realCandidate)) {
-    throw new Error("主题资源符号链接越界");
+    throw new ThemeAssetForbiddenError("主题资源符号链接越界");
   }
   const fileStat = await stat(realCandidate);
   if (!fileStat.isFile()) {
-    throw new Error("主题资源不是有效文件");
+    throw new ThemeAssetNotFoundError("主题资源不是有效文件");
   }
   return realCandidate;
 }
@@ -367,10 +393,18 @@ export class ThemeRegistry {
     themeId: string,
     assetPath: string
   ): Promise<{ contentType: string; content: Buffer } | undefined> {
+    if (
+      !assetPath ||
+      isAbsolute(assetPath) ||
+      assetPath.includes("\0") ||
+      assetPath.split(/[\\/]/).includes("..")
+    ) {
+      throw new ThemeAssetForbiddenError("主题资源路径不安全");
+    }
     const extension = extname(assetPath).toLowerCase();
     const contentType = ASSET_CONTENT_TYPES[extension];
     if (!contentType) {
-      throw new Error("不支持的主题资源类型");
+      throw new ThemeAssetForbiddenError("不支持的主题资源类型");
     }
 
     if (themeId === SHARED_THEME_ASSET_ID) {

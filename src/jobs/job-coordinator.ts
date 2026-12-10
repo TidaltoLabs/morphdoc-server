@@ -18,7 +18,7 @@ import {
 import type { ArtifactStore, StoredArtifactEntry } from "../ports/artifact-store.js";
 import type { JobEventBus, JobEventListener } from "../ports/event-bus.js";
 import type { JobStore, JobStatus, RenderJobRecord } from "../ports/job-store.js";
-import type { ConcurrencyGate } from "../runtime/concurrency-gate.js";
+import { QueueFullError, type ConcurrencyGate } from "../runtime/concurrency-gate.js";
 import type { ThemeRegistry } from "../themes/theme-registry.js";
 
 export const createJobRequestSchema = renderRequestSchema.extend({
@@ -51,9 +51,11 @@ const VALID_TRANSITIONS: Record<JobStatus, readonly JobStatus[]> = {
   expired: []
 };
 
-/** 校验任务状态迁移是否符合有限状态机约束 */
+/** 校验任务状态迁移是否符合有限状态机约束（终态禁止自环） */
 export function canTransitionJobStatus(from: JobStatus, to: JobStatus): boolean {
-  if (from === to) return true;
+  if (from === to) {
+    return !isTerminalJobStatus(from);
+  }
   return VALID_TRANSITIONS[from].includes(to);
 }
 
@@ -110,6 +112,7 @@ export interface JobCoordinatorDeps {
 export class AsyncJobCoordinator {
   private readonly activeExecutions = new Map<string, ActiveExecution>();
   private readonly sweepTimer: ReturnType<typeof setInterval>;
+  private pendingAcquireCount = 0;
 
   constructor(private readonly deps: JobCoordinatorDeps) {
     // 定期扫描并清理过期任务与临时产物
@@ -136,6 +139,13 @@ export class AsyncJobCoordinator {
         : undefined);
     if (explicitTheme) {
       await this.deps.themes.getThemeSummary(explicitTheme);
+    }
+
+    // 前置并发+排队容量检查：满队直接拒绝为 HTTP 429，避免先返回 202 再异步失败
+    const gateStats = this.deps.gate.getStats();
+    const occupied = gateStats.active + gateStats.queued + this.pendingAcquireCount;
+    if (occupied >= gateStats.maxConcurrent + gateStats.maxQueue) {
+      throw new QueueFullError();
     }
 
     const jobId = `job_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
@@ -169,6 +179,7 @@ export class AsyncJobCoordinator {
 
     const abortController = new AbortController();
     this.activeExecutions.set(jobId, { abortController });
+    this.pendingAcquireCount += 1;
 
     // 异步调度后台执行，不阻塞 HTTP 202 返回
     queueMicrotask(() => {
@@ -225,8 +236,17 @@ export class AsyncJobCoordinator {
       }
     };
 
+    let releasedPendingSlot = false;
+    const markAcquireEntered = () => {
+      if (!releasedPendingSlot) {
+        releasedPendingSlot = true;
+        this.pendingAcquireCount = Math.max(0, this.pendingAcquireCount - 1);
+      }
+    };
+
     try {
       release = await this.deps.gate.acquire(signal, (waiterId, position) => {
+        markAcquireEntered();
         const exec = this.activeExecutions.get(jobId);
         if (exec) {
           exec.waiterId = waiterId;
@@ -244,6 +264,7 @@ export class AsyncJobCoordinator {
           queuePosition: position
         });
       });
+      markAcquireEntered();
 
       signal.throwIfAborted();
 
@@ -261,7 +282,8 @@ export class AsyncJobCoordinator {
           if (stage !== "parsing") {
             await emitStage("running", stage);
           }
-        }
+        },
+        signal
       );
 
       signal.throwIfAborted();
@@ -291,6 +313,20 @@ export class AsyncJobCoordinator {
         expiresAtMs
       });
 
+      // 落盘期间或落盘后如已被取消/删单，立即清除孤儿产物并退出
+      const beforeComplete = await this.deps.jobStore.get(jobId);
+      if (
+        outerController.signal.aborted ||
+        !beforeComplete ||
+        isTerminalJobStatus(beforeComplete.status)
+      ) {
+        await this.deps.artifactStore.delete(jobId).catch(() => undefined);
+        if (outerController.signal.aborted) {
+          throw outerController.signal.reason ?? new DOMException("任务已被取消", "AbortError");
+        }
+        return;
+      }
+
       await emitStage("completed", "completed", {
         finishedAt: new Date(finishMs).toISOString(),
         expiresAt: new Date(expiresAtMs).toISOString(),
@@ -311,8 +347,10 @@ export class AsyncJobCoordinator {
         }
       });
     } catch (error) {
+      markAcquireEntered();
       const finishIso = new Date().toISOString();
       if (outerController.signal.aborted) {
+        await this.deps.artifactStore.delete(jobId).catch(() => undefined);
         await emitStage("cancelled", "cancelled", {
           finishedAt: finishIso,
           queuePosition: undefined,
@@ -335,11 +373,13 @@ export class AsyncJobCoordinator {
         const message =
           error instanceof Error ? error.message : "异步渲染任务执行异常";
         const code =
-          error instanceof InvalidRenderParamsError
-            ? "BAD_REQUEST"
-            : error instanceof PayloadTooLargeError
-              ? "PAYLOAD_TOO_LARGE"
-              : "RENDER_FAILED";
+          error instanceof QueueFullError
+            ? "QUEUE_FULL"
+            : error instanceof InvalidRenderParamsError
+              ? "BAD_REQUEST"
+              : error instanceof PayloadTooLargeError
+                ? "PAYLOAD_TOO_LARGE"
+                : "RENDER_FAILED";
         await emitStage("failed", "failed", {
           finishedAt: finishIso,
           queuePosition: undefined,
@@ -348,6 +388,7 @@ export class AsyncJobCoordinator {
         });
       }
     } finally {
+      markAcquireEntered();
       clearTimeout(timeoutTimer);
       release?.();
       this.activeExecutions.delete(jobId);
@@ -439,25 +480,31 @@ export class AsyncJobCoordinator {
 
     if (active && (rec.status === "queued" || rec.status === "running")) {
       active.abortController.abort(new Error("用户请求取消任务"));
-      // 若处于排队状态且尚未进入 runJob catch，提前同步落盘一次取消事件
-      const updated = await this.deps.jobStore.update(jobId, {
-        status: "cancelled",
-        stage: "cancelled",
-        progress: 100,
-        message: "任务已被取消",
-        finishedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        queuePosition: undefined
-      });
-      if (updated) {
-        this.deps.eventBus.publish({
-          jobId,
+      await this.deps.artifactStore.delete(jobId).catch(() => undefined);
+      const latest = await this.deps.jobStore.get(jobId);
+      if (latest && canTransitionJobStatus(latest.status, "cancelled")) {
+        const updated = await this.deps.jobStore.update(jobId, {
           status: "cancelled",
           stage: "cancelled",
           progress: 100,
-          message: "任务已被取消"
+          message: "任务已被取消",
+          finishedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          queuePosition: undefined
         });
-        return updated;
+        if (updated) {
+          this.deps.eventBus.publish({
+            jobId,
+            status: "cancelled",
+            stage: "cancelled",
+            progress: 100,
+            message: "任务已被取消"
+          });
+          return updated;
+        }
+      }
+      if (latest) {
+        return latest;
       }
     }
 
