@@ -16,6 +16,7 @@ import {
 } from "@tidaltolabs/markdown-document/config";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
+import { createStorageRuntime, type StorageRuntime } from "./adapters/factory.js";
 import type { ServiceConfig } from "./config.js";
 import { UnsupportedFormatError } from "./formats/output-format.js";
 import {
@@ -24,6 +25,15 @@ import {
   RenderService,
   RenderTimeoutError
 } from "./formats/render-service.js";
+import {
+  AsyncJobCoordinator,
+  JobArtifactGoneError,
+  JobArtifactNotReadyError,
+  JobNotFoundError,
+  isTerminalJobStatus
+} from "./jobs/job-coordinator.js";
+import { ArtifactCapacityError } from "./ports/artifact-store.js";
+import { JobStoreFullError } from "./ports/job-store.js";
 import { BrowserPool } from "./runtime/browser-pool.js";
 import { ConcurrencyGate, QueueFullError } from "./runtime/concurrency-gate.js";
 import {
@@ -59,6 +69,7 @@ export interface ServerDependencies {
   pool?: BrowserPool | undefined;
   gate?: ConcurrencyGate | undefined;
   themes?: ThemeRegistry | undefined;
+  storage?: StorageRuntime | undefined;
   logger?: boolean | undefined;
 }
 
@@ -68,6 +79,8 @@ export interface CreatedServer {
   gate: ConcurrencyGate;
   themes: ThemeRegistry;
   renderService: RenderService;
+  jobs: AsyncJobCoordinator;
+  storage: StorageRuntime;
   getLoopbackOrigin(): string;
 }
 
@@ -116,6 +129,7 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     gate,
     pool
   });
+  const storage = deps.storage ?? createStorageRuntime(config);
 
   const app = Fastify({
     logger: deps.logger ?? false,
@@ -135,6 +149,17 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     }
     return `http://127.0.0.1:${config.port || 3000}`;
   }
+
+  const jobs = new AsyncJobCoordinator({
+    config,
+    themes,
+    gate,
+    renderService,
+    jobStore: storage.jobStore,
+    artifactStore: storage.artifactStore,
+    eventBus: storage.eventBus,
+    getBaseOrigin: resolveBaseOrigin
+  });
 
   // 可选 CORS 支持
   if (config.corsOrigins.length > 0) {
@@ -197,11 +222,16 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     return {
       status: "ok",
       service: "morphdoc-server",
-      version: "0.1.0",
+      version: "0.2.0",
       browserReady: pool.isReady(),
       gate: gate.getStats(),
       themesCount: list.length,
-      formats: renderService.formats.listFormats()
+      formats: renderService.formats.listFormats(),
+      asyncJobs: {
+        jobStoreDriver: config.jobStoreDriver,
+        artifactStoreDriver: config.artifactStoreDriver,
+        activeOrRetainedJobs: await storage.jobStore.count()
+      }
     };
   });
 
@@ -394,6 +424,123 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     });
   });
 
+  // 异步渲染任务接口
+  app.post("/api/v1/jobs", async (request, reply) => {
+    const job = await jobs.submit(request.body ?? {});
+    return reply
+      .code(202)
+      .header("Location", `/api/v1/jobs/${job.jobId}`)
+      .send(job);
+  });
+
+  app.get<{ Params: { jobId: string } }>(
+    "/api/v1/jobs/:jobId",
+    async (request) => jobs.getJob(request.params.jobId)
+  );
+
+  app.get<{ Params: { jobId: string } }>(
+    "/api/v1/jobs/:jobId/events",
+    async (request, reply) => {
+      const { record, history, unsubscribe } = await jobs.subscribeEvents(
+        request.params.jobId,
+        (event) => {
+          if (reply.raw.destroyed || reply.raw.writableEnded) {
+            return;
+          }
+          reply.raw.write(`id: ${event.seq}\nevent: job_progress\ndata: ${JSON.stringify(event)}\n\n`);
+          if (isTerminalJobStatus(event.status)) {
+            cleanup();
+            reply.raw.end();
+          }
+        }
+      );
+
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no"
+      });
+
+      let cleaned = false;
+      const heartbeat = setInterval(() => {
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+          reply.raw.write(": heartbeat\n\n");
+        }
+      }, 15_000);
+      heartbeat.unref();
+
+      function cleanup() {
+        if (cleaned) return;
+        cleaned = true;
+        clearInterval(heartbeat);
+        unsubscribe();
+      }
+
+      request.raw.once("close", cleanup);
+
+      if (history.length > 0) {
+        for (const ev of history) {
+          reply.raw.write(`id: ${ev.seq}\nevent: job_progress\ndata: ${JSON.stringify(ev)}\n\n`);
+        }
+      } else {
+        const snapshot = {
+          seq: 0,
+          jobId: record.jobId,
+          status: record.status,
+          stage: record.stage,
+          progress: record.progress,
+          message: record.message,
+          timestamp: record.updatedAt
+        };
+        reply.raw.write(`id: 0\nevent: job_progress\ndata: ${JSON.stringify(snapshot)}\n\n`);
+      }
+
+      if (isTerminalJobStatus(record.status)) {
+        cleanup();
+        reply.raw.end();
+      }
+    }
+  );
+
+  app.get<{ Params: { jobId: string }; Querystring: { consume?: string } }>(
+    "/api/v1/jobs/:jobId/artifact",
+    async (request, reply) => {
+      const consumeQuery = request.query?.consume;
+      const consumeOverride =
+        consumeQuery === "true" || consumeQuery === "1"
+          ? true
+          : consumeQuery === "false" || consumeQuery === "0"
+            ? false
+            : undefined;
+      const { record, entry, data } = await jobs.consumeArtifact(
+        request.params.jobId,
+        consumeOverride
+      );
+      const encodedName = encodeRfc5987(entry.fileName);
+      const summary = record.artifact;
+
+      return reply
+        .code(200)
+        .header("Content-Type", entry.contentType)
+        .header(
+          "Content-Disposition",
+          `attachment; filename="artifact"; filename*=UTF-8''${encodedName}`
+        )
+        .header("Cache-Control", "no-store")
+        .header("X-Job-Id", record.jobId)
+        .header("X-Page-Count", String(summary?.pageCount ?? 1))
+        .header("X-Theme-Id", summary?.themeId ?? config.defaultThemeId)
+        .send(data);
+    }
+  );
+
+  app.delete<{ Params: { jobId: string } }>(
+    "/api/v1/jobs/:jobId",
+    async (request) => jobs.cancelOrDelete(request.params.jobId)
+  );
+
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ZodError) {
       return reply.code(400).send({
@@ -414,6 +561,27 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
         message: error.message
       });
     }
+    if (error instanceof JobNotFoundError) {
+      return reply.code(404).send({
+        code: 404,
+        error: "JOB_NOT_FOUND",
+        message: error.message
+      });
+    }
+    if (error instanceof JobArtifactNotReadyError) {
+      return reply.code(409).send({
+        code: 409,
+        error: "ARTIFACT_NOT_READY",
+        message: error.message
+      });
+    }
+    if (error instanceof JobArtifactGoneError) {
+      return reply.code(410).send({
+        code: 410,
+        error: "ARTIFACT_GONE",
+        message: error.message
+      });
+    }
     if (
       error instanceof PayloadTooLargeError ||
       (error as { statusCode?: number }).statusCode === 413
@@ -424,11 +592,18 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
         message: (error as Error).message
       });
     }
-    if (error instanceof QueueFullError) {
+    if (error instanceof QueueFullError || error instanceof JobStoreFullError) {
       return reply
         .code(429)
         .header("Retry-After", "5")
         .send({ code: 429, error: "QUEUE_FULL", message: error.message });
+    }
+    if (error instanceof ArtifactCapacityError) {
+      return reply.code(507).send({
+        code: 507,
+        error: "ARTIFACT_CAPACITY_EXCEEDED",
+        message: error.message
+      });
     }
     if (error instanceof RenderTimeoutError) {
       return reply.code(504).send({
@@ -457,6 +632,7 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
   });
 
   app.addHook("onClose", async () => {
+    await jobs.close();
     await pool.close();
   });
 
@@ -466,6 +642,8 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     gate,
     themes,
     renderService,
+    jobs,
+    storage,
     getLoopbackOrigin: resolveBaseOrigin
   };
 }

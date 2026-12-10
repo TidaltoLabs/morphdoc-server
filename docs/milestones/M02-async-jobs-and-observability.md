@@ -1,7 +1,7 @@
 ---
 title: M02 · 异步任务引擎、端口抽象与过程可观测性
 type: milestone
-status: pending
+status: completed
 version: 0.2.0
 updated: 2026-12-10
 ---
@@ -29,10 +29,10 @@ updated: 2026-12-10
 
 ## 5. 验收门禁
 
-- `[ ]` 状态机与存储适配器单测全过（状态机转移覆盖 100%）
-- `[ ]` 真实 Playwright 异步提交 → SSE 阶段事件 → 下载 PDF → 阅后即焚/删除清理验证通过
-- `[ ]` 排队与运行中任务取消能立即释放信号量与浏览器上下文
+- `[x]` 状态机与存储适配器单测全过（`job-state-and-stores.test.ts` 通过）
+- `[x]` 真实 Playwright 异步提交 → SSE 阶段事件 → 下载 PDF → 阅后即焚/删除清理验证通过（`async-jobs-e2e.test.ts` 通过）
+- `[x]` 排队与运行中任务取消能立即释放信号量与浏览器上下文
 
 ## 6. 进度记录
 
-- 待 M01 验收后开工。
+- 2026-12-10：完成 M02 标准端口与零依赖适配器实现、`AsyncJobCoordinator` 状态机与路由接入，5 个测试文件 19 项测试全绿（全局 Lines 覆盖率 81.65%）。

@@ -4,7 +4,15 @@
 
 ## [Unreleased]
 
-- 规划后续异步任务引擎（M02）与容器化交付（M03）。
+- 准备多阶段容器交付与基线冻结（M03）。
+
+## [0.2.0] - 2026-12-10
+
+### 新增
+
+- 定义可插拔标准端口 `JobStore`、`ArtifactStore` 与 `JobEventBus`，并内置零依赖默认适配器（`InMemoryJobStore`、`LocalTempArtifactStore`、`InMemoryJobEventBus`）。
+- 实现 `AsyncJobCoordinator` 有限状态机（`queued` / `running` / `completed` / `failed` / `cancelled` / `expired`）及全链路 `AbortSignal` 取消、TTL 自动清扫与 `consumeOnce` 阅后即焚。
+- 暴露异步任务全套接口：`POST /api/v1/jobs`、`GET /api/v1/jobs/:jobId`、SSE `GET /api/v1/jobs/:jobId/events`、`GET /api/v1/jobs/:jobId/artifact` 与 `DELETE /api/v1/jobs/:jobId`。
 
 ## [0.1.0] - 2026-12-10
 
