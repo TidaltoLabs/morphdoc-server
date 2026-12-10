@@ -4,7 +4,20 @@
 
 ## [Unreleased]
 
-- 准备多阶段容器交付与基线冻结（M03）。
+- 规划后续扩展里程碑：M04（DOCX 与多页截图格式扩展）、M05（Redis/S3 分布式适配器与 Webhook 回调）。
+
+## [0.3.0] - 2026-12-10
+
+### 新增
+
+- 新增生产级多阶段 `Dockerfile`（Node 26 + Noto CJK / Fandol 别名 / Emoji + Playwright Chromium + `dumb-init` 非 root）与零依赖 `deploy/compose.yaml` 编排配置。
+- 新增真实子进程端到端冒烟脚本 `scripts/smoke-server.mjs`（`pnpm run smoke`），覆盖鉴权、15 套主题、同步 PDF 与异步 SSE + 阅后即焚全链路。
+- `/health` 版本号改为从 `package.json` 动态读取；补充完整接口与环境变量使用文档 `README.md`。
+- 完成基线一致性审查与归档（`docs/reviews/R1-baseline-audit.md`）。
+
+### 修复
+
+- 显式声明 `@tidaltolabs/markdown-block-styler` 为直接依赖，修复独立运行 `node dist/index.js` 时 pnpm 严格隔离模式下的 CSS 路径解析问题。
 
 ## [0.2.0] - 2026-12-10
 

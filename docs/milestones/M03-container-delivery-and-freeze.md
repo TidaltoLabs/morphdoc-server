@@ -1,7 +1,7 @@
 ---
 title: M03 · 容器交付、端到端验证与基线冻结
 type: milestone
-status: pending
+status: completed
 version: 0.3.0
 updated: 2026-12-10
 ---
@@ -29,10 +29,10 @@ updated: 2026-12-10
 
 ## 5. 验收门禁
 
-- `[ ]` `pnpm run check` 全部通过且满足覆盖率门禁（全局 ≥ 75%，核心纯函数 ≥ 95%）
-- `[ ]` `pnpm run smoke` 真实 HTTP 进程冒烟全通
-- `[ ]` `eng-audit` 机械五项 + 逻辑四项审查通过并归档
+- `[x]` `pnpm run check` 全部通过且满足覆盖率门禁（Lines 81.66%、Statements 80.75%、Functions 81.48%，核心安全与配置模块 95%–100%）
+- `[x]` `pnpm run smoke` 真实 HTTP 进程冒烟全通（`syncPdfBytes=33726`, `asyncPdfBytes=79380`）
+- `[x]` `eng-audit` 机械五项 + 逻辑四项审查通过并归档（`docs/reviews/R1-baseline-audit.md`）
 
 ## 6. 进度记录
 
-- 待 M02 验收后开工。
+- 2026-12-10：完成 `Dockerfile`、`deploy/compose.yaml`、`scripts/smoke-server.mjs`、`README.md` 与 `R1` 基线审查归档，修复 `markdown-block-styler` 直接依赖声明并全量验收通过，冻结 `v0.3.0`。

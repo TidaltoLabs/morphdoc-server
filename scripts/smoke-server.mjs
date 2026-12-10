@@ -1,0 +1,168 @@
+/**
+ * morphdoc-server 全链路端到端冒烟验证脚本：
+ * 启动真实 `node dist/index.js` HTTP 进程（随机端口 + API Key），依次验证：
+ * 1. /health 健康探针与未鉴权 401 拦截；
+ * 2. /api/v1/themes 枚举全部 15 套内置主题；
+ * 3. 同步 POST /api/v1/render/pdf 生成并验证 %PDF- 魔数；
+ * 4. 异步 POST /api/v1/jobs -> SSE /events -> 下载 /artifact?consume=true -> 二次下载 410。
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const rootDir = resolve(__dirname, "..");
+
+function allocateFreePort() {
+  return new Promise((resolvePort, reject) => {
+    const srv = createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (!addr || typeof addr !== "object") {
+        srv.close(() => reject(new Error("无法分配空闲端口")));
+        return;
+      }
+      const { port } = addr;
+      srv.close(() => resolvePort(port));
+    });
+  });
+}
+
+async function waitForServerReady(baseUrl, child) {
+  for (let i = 0; i < 60; i += 1) {
+    if (child.exitCode !== null) {
+      throw new Error(`服务进程提前退出（exitCode=${child.exitCode}）`);
+    }
+    try {
+      const resp = await fetch(`${baseUrl}/health`);
+      if (resp.status === 200) {
+        return;
+      }
+    } catch {
+      // 等待服务就绪
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error("等待服务就绪超时");
+}
+
+const port = await allocateFreePort();
+const apiKey = "smoke-key-2026";
+const baseUrl = `http://127.0.0.1:${port}`;
+
+const child = spawn(process.execPath, ["dist/index.js"], {
+  cwd: rootDir,
+  env: {
+    ...process.env,
+    HOST: "127.0.0.1",
+    PORT: String(port),
+    API_KEY: apiKey,
+    AUTH_EXEMPT_HEALTH: "true",
+    PDF_CONCURRENCY: "1",
+    PDF_MAX_QUEUE: "4"
+  },
+  stdio: ["ignore", "pipe", "pipe"]
+});
+
+let stderrLog = "";
+child.stderr.on("data", (chunk) => {
+  stderrLog += chunk.toString();
+});
+
+try {
+  await waitForServerReady(baseUrl, child);
+
+  // 1. 鉴权拦截校验
+  const unauthResp = await fetch(`${baseUrl}/api/v1/themes`);
+  assert.equal(unauthResp.status, 401, "未携 Key 请求必须返回 401");
+
+  // 2. 主题目录校验
+  const themesResp = await fetch(`${baseUrl}/api/v1/themes`, {
+    headers: { Authorization: `Bearer ${apiKey}` }
+  });
+  assert.equal(themesResp.status, 200);
+  const { themes } = await themesResp.json();
+  assert.equal(themes.length, 15, "应内置全部 15 套官方主题");
+
+  // 3. 同步 PDF 渲染校验
+  const syncResp = await fetch(`${baseUrl}/api/v1/render/pdf`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": apiKey
+    },
+    body: JSON.stringify({
+      markdown: "# 冒烟验证\n\n支持 $a^2+b^2=c^2$ 与中文排版。",
+      theme: "slate"
+    })
+  });
+  assert.equal(syncResp.status, 200);
+  const syncPdf = Buffer.from(await syncResp.arrayBuffer());
+  assert.equal(syncPdf.subarray(0, 5).toString("ascii"), "%PDF-");
+
+  // 4. 异步任务 + SSE + 阅后即焚校验
+  const jobResp = await fetch(`${baseUrl}/api/v1/jobs`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      markdown: "# 异步冒烟报告\n\n正文段落。",
+      theme: "formal-feasibility",
+      format: "pdf"
+    })
+  });
+  assert.equal(jobResp.status, 202);
+  const { jobId } = await jobResp.json();
+
+  const sseResp = await fetch(`${baseUrl}/api/v1/jobs/${jobId}/events`, {
+    headers: { Authorization: `Bearer ${apiKey}` }
+  });
+  assert.equal(sseResp.status, 200);
+  const sseText = await sseResp.text();
+  assert.ok(sseText.includes('"status":"completed"'), "SSE 应包含 completed 事件");
+
+  const artResp = await fetch(`${baseUrl}/api/v1/jobs/${jobId}/artifact?consume=true`, {
+    headers: { "X-API-Key": apiKey }
+  });
+  assert.equal(artResp.status, 200);
+  const asyncPdf = Buffer.from(await artResp.arrayBuffer());
+  assert.equal(asyncPdf.subarray(0, 5).toString("ascii"), "%PDF-");
+
+  const afterConsume = await fetch(`${baseUrl}/api/v1/jobs/${jobId}/artifact`, {
+    headers: { "X-API-Key": apiKey }
+  });
+  assert.equal(afterConsume.status, 410, "阅后即焚二次下载应返回 410");
+
+  console.log(
+    JSON.stringify({
+      ok: true,
+      themesCount: themes.length,
+      syncPdfBytes: syncPdf.byteLength,
+      asyncPdfBytes: asyncPdf.byteLength
+    })
+  );
+} catch (error) {
+  console.error("冒烟测试失败:", error);
+  if (stderrLog) {
+    console.error("服务 stderr:\n", stderrLog);
+  }
+  process.exitCode = 1;
+} finally {
+  child.kill("SIGTERM");
+  await new Promise((resolveExit) => {
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolveExit();
+    }, 3000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolveExit();
+    });
+  });
+}

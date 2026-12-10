@@ -26,6 +26,38 @@ pnpm run start
 docker compose -f deploy/compose.yaml up --build
 ```
 
+## HTTP / SSE 接口概览
+
+| 路由 | 方法 | 说明 |
+| --- | --- | --- |
+| `/health` · `/health/live` · `/health/ready` | `GET` | 存活、就绪与服务状态探针 |
+| `/api/v1/capabilities` | `GET` | 返回支持格式、纸张规格、默认 `ExportConfig v4` 与极限配额 |
+| `/api/v1/themes` · `/api/v1/themes/:themeId` | `GET` | 列出 15 套官方主题与本地扩展主题 |
+| `/api/v1/render/pdf` | `POST` | 同步渲染 PDF 二进制（支持 `exportConfig` 与快捷字段 `theme`/`paperSize`/`orientation`/`margins` 等） |
+| `/api/v1/render/preview-html` | `POST` | 同步返回独立带 CSP 的分页预览 HTML |
+| `/api/v1/jobs` | `POST` | 提交异步渲染任务（`202` + `jobId`） |
+| `/api/v1/jobs/:jobId` | `GET` | 查询任务状态、当前 `stage`、进度百分比与诊断信息 |
+| `/api/v1/jobs/:jobId/events` | `GET` | SSE 实时阶段流（`queued` -> `parsing` -> `resolving_assets` -> `rendering_media` -> `paginating` -> `printing` -> `saving_artifact` -> `completed`） |
+| `/api/v1/jobs/:jobId/artifact` | `GET` | 下载 finished 产物（支持 `?consume=true` 阅后即焚） |
+| `/api/v1/jobs/:jobId` | `DELETE` | 取消排队/运行中任务或提前清理产物 |
+
+## 常用环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `HOST` / `PORT` | `127.0.0.1` / `3000` | 监听地址与端口（容器部署设 `HOST=0.0.0.0`） |
+| `API_KEY` / `API_KEYS` | 空 | 轻量鉴权密钥（支持逗号分隔或 JSON 数组） |
+| `AUTH_EXEMPT_HEALTH` | `true` | 是否豁免 `/health*` 探针鉴权 |
+| `CORS_ORIGINS` | 空 | 允许的 CORS 源（`*` 或逗号分隔） |
+| `PDF_CONCURRENCY` / `PDF_MAX_QUEUE` | `2` / `6` | Chromium 并发渲染槽位数与排队上限 |
+| `PDF_TIMEOUT_MS` / `MAX_MARKDOWN_BYTES` | `120000` / `2097152` | 单次渲染超时与 Markdown 体积上限 |
+| `LOCAL_THEMES_DIR` | 空 | 外部自定义主题根目录 |
+| `REMOTE_IMAGE_ENABLED` | `false` | 是否允许服务端预拉取远程图片 |
+| `REMOTE_IMAGE_ALLOWLIST` | `[]` | 远程图片白名单（`*` 或 URL 前缀数组/逗号分隔） |
+| `REMOTE_IMAGE_ALLOW_PRIVATE_IP` | `false` | 是否允许抓取私网/内网图片地址 |
+| `JOB_STORE_DRIVER` / `ARTIFACT_STORE_DRIVER` | `memory` / `local-temp` | 任务与产物存储驱动 |
+| `JOB_TTL_MS` / `JOB_MAX_RECORDS` | `900000` / `200` | 异步任务过期时长与内存最大保留条数 |
+
 ## 文档导航
 
 - [开发规约](AGENTS.md)（`CLAUDE.md` 同源软链接）：能力边界、安全红线、版本号规则与门禁

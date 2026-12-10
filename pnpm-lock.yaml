@@ -14,6 +14,9 @@ importers:
       '@mermaid-js/layout-elk':
         specifier: 0.2.2
         version: 0.2.2(mermaid@11.16.0)
+      '@tidaltolabs/markdown-block-styler':
+        specifier: 0.1.0
+        version: 0.1.0(markdown-it@14.3.3)
       '@tidaltolabs/markdown-document':
         specifier: file:../markdown-kit/repos/markdown-document
         version: file:../markdown-kit/repos/markdown-document(@mermaid-js/layout-elk@0.2.2(mermaid@11.16.0))(echarts@6.1.0)(mermaid@11.16.0)

@@ -5,7 +5,7 @@
  * - 提供同步直出 `/api/v1/render/pdf`、`/api/v1/render/preview-html`；
  * - `/renderer/*` 仅向本机回环请求提供（受严格 CSP 与路径越界保护）。
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,6 +52,17 @@ const fallbackDistRendererDir = resolve(__dirname, "../dist/renderer");
 const defaultRendererDir = existsSync(resolve(compiledRendererDir, "renderer.js"))
   ? compiledRendererDir
   : fallbackDistRendererDir;
+const packageVersion = (() => {
+  try {
+    const pkgPath = existsSync(resolve(__dirname, "../package.json"))
+      ? resolve(__dirname, "../package.json")
+      : resolve(__dirname, "../../package.json");
+    const parsed = JSON.parse(readFileSync(pkgPath, "utf-8")) as { version?: string };
+    return parsed.version || "0.3.0";
+  } catch {
+    return "0.3.0";
+  }
+})();
 
 const RENDERER_CSP =
   "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'";
@@ -222,7 +233,7 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     return {
       status: "ok",
       service: "morphdoc-server",
-      version: "0.2.0",
+      version: packageVersion,
       browserReady: pool.isReady(),
       gate: gate.getStats(),
       themesCount: list.length,

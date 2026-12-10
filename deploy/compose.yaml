@@ -1,0 +1,41 @@
+# morphdoc-server 零依赖开箱即用 Compose 编排
+services:
+  morphdoc-server:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: ghcr.io/tidaltolabs/morphdoc-server:0.3.0
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      TZ: "Asia/Shanghai"
+      # 公网或跨团队部署时取消注释以下环境变量开启类 vLLM 轻量鉴权：
+      # API_KEYS: "replace-with-strong-key-1,replace-with-strong-key-2"
+      # AUTH_EXEMPT_HEALTH: "true"
+      # CORS_ORIGINS: "https://your-web-app.example.com"
+      PDF_CONCURRENCY: "2"
+      PDF_MAX_QUEUE: "6"
+      PDF_TIMEOUT_MS: "120000"
+      # 远程图片默认关闭，如需开启请按需放开白名单：
+      REMOTE_IMAGE_ENABLED: "false"
+      # REMOTE_IMAGE_ALLOWLIST: '["https://cdn.example.com/assets/"]'
+      # 零依赖默认存储（内存任务状态 + 本地隔离临时目录）：
+      JOB_STORE_DRIVER: "memory"
+      ARTIFACT_STORE_DRIVER: "local-temp"
+      JOB_TTL_MS: "900000"
+      ARTIFACT_TEMP_DIR: "/tmp/morphdoc-artifacts"
+    # 为无头 Chromium 提供充足共享内存，防止多图表渲染时 /dev/shm (64MB) 溢出
+    shm_size: "256mb"
+    # 如需挂载本地扩展主题，取消注释：
+    # volumes:
+    #   - ./custom-themes:/app/themes:ro
+    # 配合 LOCAL_THEMES_DIR: "/app/themes"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s

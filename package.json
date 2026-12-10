@@ -1,6 +1,6 @@
 {
   "name": "@tidaltolabs/morphdoc-server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "无业务状态通用同源分页 Markdown 渲染与异步 PDF 导出无头服务",
   "license": "Apache-2.0",
   "type": "module",
@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@mermaid-js/layout-elk": "0.2.2",
+    "@tidaltolabs/markdown-block-styler": "0.1.0",
     "@tidaltolabs/markdown-document": "file:../markdown-kit/repos/markdown-document",
     "@tidaltolabs/markdown-echarts": "0.5.3",
     "@tidaltolabs/markdown-theme-assets": "0.2.0",
