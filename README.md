@@ -15,8 +15,10 @@
   - 全功能基座版（`0.5.0-full` / `full`）：在标准版上内置双架构 SHA256 校验的官方 Pandoc `3.9.0.2`，开箱同步/异步支持高保真 Word（`.docx`）导出，也是 `MorphDoc Web` 官方基础镜像。
 - **单容器自包含 & 编程式 Library 集成**：支持 CLI 独立启动（`node dist/cli.js`）及作为 npm Library（`createMorphdocServer` / `RenderService` / `DocxService`）在进程内编程式拉起。
 - **全量继承 MorphDoc 排版能力**：支持 `ExportConfig v4`、4 类语义文档画像（`official` 公文 / `briefing` 简报 / `project-report` 项目报告 / `tender` 标书）、15 套内置主题 + `LOCAL_THEMES_DIR` 扩展、受校验字体包（`@tidaltolabs/markdown-font-pack` / `FONT_PACK_ROOT`）、KaTeX 0.19.1 公式、代码高亮、脚注、任务列表、GitHub Alerts、ECharts 与 Mermaid（ELK/Dagre）。
-- **同步 + 异步 + 文档预处理全覆盖**：
-  - 同步直出：`POST /api/v1/render/document`（纯 Node 语义结构/HTML 预处理）、`POST /api/v1/render/pdf`、`POST /api/v1/render/preview-html`、`POST /api/v1/render/docx`；
+- **高清图表资产直出与零浏览器校验（`0.6.0` 新增）**：支持 Mermaid 源码与 ECharts YAML 契约直接渲染为超分辨率大图（`png` / `webp` / `jpeg` / 矢量 `svg`），支持主题切换、透明底、逻辑尺寸与物理目标像素控制、`im-card`/`hd`/`slide-16x9`/`print-300dpi`/`uhd-4k` 预设及两级默认值兜底，面向 IM 卡片与汇报插图直连场景。
+- **同步 + 异步 + 文档预处理 + 图表资产全覆盖**：
+  - 同步直出：`POST /api/v1/render/document`（纯 Node 端预处理）、`POST /api/v1/render/pdf`、`POST /api/v1/render/preview-html`、`POST /api/v1/render/docx`、`POST /api/v1/render/mermaid`、`POST /api/v1/render/echarts`；
+  - 零浏览器静态校验：`POST /api/v1/validate/mermaid`、`POST /api/v1/validate/echarts`；
   - 主题与字体包资源：`GET /api/v1/themes`、`GET /api/v1/themes/:themeId/css`、`GET /api/v1/themes/:themeId/assets/*`、`GET /api/v1/font-packs/:packId/:packVersion/:faceId/web`；
   - 异步任务：`POST /api/v1/jobs`（`format: "pdf" | "preview-html" | "docx"`）、`GET /api/v1/jobs/:jobId`、SSE `GET /api/v1/jobs/:jobId/events`、`GET /api/v1/jobs/:jobId/artifact`、`DELETE /api/v1/jobs/:jobId`。
 - **零依赖默认兜底 + 可插拔端口**：默认内置内存任务存储 + 隔离临时目录（TTL 自动清理/可选阅后即焚），零外部中间件即可启动；同时固化 `JobStore`、`ArtifactStore`、`JobEventBus`、`OutputFormatHandler` 标准扩展端口。
@@ -221,6 +223,21 @@ custom-themes/
 | `ARTIFACT_TEMP_DIR` | `<tmpdir>/morphdoc-server-artifacts` | `local-temp` 驱动临时产物存放根目录（容器场景可挂内存盘或独立卷） |
 | `ARTIFACT_MAX_TOTAL_BYTES` | `268435456` | `1048576 ~ 4294967296` bytes，临时产物目录总容量上限（默认 256 MiB，超限返回 `507`） |
 
+### 6. 图表资产渲染默认值与像素安全上限（`0.6.0` 新增）
+
+| 变量名 | 默认值 | 取值范围 / 说明 |
+| --- | --- | --- |
+| `DEFAULT_ASSET_FORMAT` | `png` | 默认输出格式：`png` / `webp` / `jpeg` / `svg` |
+| `DEFAULT_ASSET_SCALE` | `2` | 默认超分辨率倍率（`1 ~ 4`） |
+| `DEFAULT_ASSET_PADDING` | `16` | 默认画布四周留白（`0 ~ 512` CSS px） |
+| `DEFAULT_ASSET_QUALITY` | `92` | `webp` / `jpeg` 默认编码质量（`1 ~ 100`） |
+| `DEFAULT_MERMAID_THEME` | `aurora-glass` | Mermaid 默认视觉预设（`aurora-glass` / `midnight-glass` / `editorial` / `print`） |
+| `DEFAULT_ECHARTS_THEME` | `document` | ECharts 默认图表主题 |
+| `ASSET_MAX_EDGE_PX` | `8192` | 物理输出单边最大像素上限（`256 ~ 16384`） |
+| `ASSET_MAX_TOTAL_PIXELS` | `33554432` | 物理输出总像素上限（默认 32MP，`65536 ~ 67108864`） |
+| `ASSET_MAX_OUTPUT_BYTES` | `20971520` | 单个资产二进制输出最大字节数（默认 20 MiB） |
+| `MAX_ASSET_SOURCE_BYTES` | `524288` | 图表源码（YAML / Mermaid）最大接收字节数（默认 512 KiB） |
+
 ---
 
 ## HTTP / SSE 接口概览
@@ -233,6 +250,10 @@ custom-themes/
 | `/api/v1/render/pdf` | `POST` | 同步渲染 PDF 二进制（支持 `exportConfig`、快捷参数与可选 `extraCss`） |
 | `/api/v1/render/preview-html` | `POST` | 同步返回独立带 CSP 的分页预览 HTML |
 | `/api/v1/render/docx` | `POST` | 同步渲染高保真 DOCX 二进制（需 Pandoc `3.9.0.2`，`-full` 镜像开箱可用；轻量版返回 `503 DOCX_RUNTIME_UNAVAILABLE`） |
+| `/api/v1/render/mermaid` | `POST` | 将 Mermaid 源码直接渲染为超分 `png`/`webp`/`jpeg` 或矢量 `svg`（支持主题、预设、透明底与尺寸控制） |
+| `/api/v1/render/echarts` | `POST` | 将 ECharts YAML 契约直接渲染为超分 `png`/`webp`/`jpeg` 或矢量 `svg`（支持主题、自动扩高、透明底与尺寸控制） |
+| `/api/v1/validate/mermaid` | `POST` | 零浏览器校验 Mermaid 源码、预设与布局策略 |
+| `/api/v1/validate/echarts` | `POST` | 零浏览器四阶段校验 ECharts YAML 契约并返回推荐渲染几何规格 |
 | `/api/v1/jobs` | `POST` | 提交异步渲染任务（`202` + `jobId`） |
 | `/api/v1/jobs/:jobId` | `GET` | 查询任务状态、当前 `stage`、进度百分比与诊断信息 |
 | `/api/v1/jobs/:jobId/events` | `GET` | SSE 实时阶段流（`queued` -> `parsing` -> `resolving_assets` -> `rendering_media` -> `paginating` -> `printing` -> `saving_artifact` -> `completed`；支持 `Last-Event-ID` 断点去重续传） |

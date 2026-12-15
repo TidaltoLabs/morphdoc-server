@@ -4,7 +4,21 @@
 
 ## [Unreleased]
 
-- 规划后续扩展里程碑：M05（Redis/S3 分布式适配器与 Webhook 回调）、多页 PNG/WebP 截图输出插件。
+- 规划后续扩展里程碑：M07（Markdown 卡片长图、分页截图与整篇批量抽图）、M08（Redis/S3 分布式适配器与 Webhook 回调）。
+
+## [0.6.0] - 2026-12-15
+
+### 新增
+
+- 新增轻量单图资产渲染服务 `AssetService`（`src/formats/asset-service.ts`）与浏览器端独立舞台 `window.__MORPHDOC_RENDER_ASSET__`（绕开 Paged.js 分页，复用断网 `BrowserPool` 与 CDP `Page.captureScreenshot` 超分裁切 + 真透明通道支持）。
+- 新增同步渲染接口 `POST /api/v1/render/mermaid` 与 `POST /api/v1/render/echarts`，支持 `png` / `webp` / `jpeg` / `svg` 输出、主题切换、透明底、逻辑尺寸 / `outputWidth` 目标像素反推、5 套开箱预设（`im-card` / `hd` / `slide-16x9` / `print-300dpi` / `uhd-4k`）及“环境变量全局默认 -> 预设 -> 请求参数”三级默认值兜底。
+- 新增零浏览器静态校验接口 `POST /api/v1/validate/mermaid` 与 `POST /api/v1/validate/echarts`。
+- `GET /api/v1/capabilities` 新增 `assets` 能力节点，暴露支持格式、预设清单、当前服务端默认值、像素/体积防 OOM 硬上限及全部可用 Mermaid/ECharts 主题元数据。
+- `ServiceConfig`（`src/config.ts`）新增 `DEFAULT_ASSET_*` 与 `ASSET_MAX_*` 环境变量及防溢出边界钳位。
+
+### 变更
+
+- 全仓 `@tidaltolabs/*` 核心与主题包精确锁步对齐至 `markdown-kit@0.6.0`（含新增直接依赖 `@tidaltolabs/markdown-mermaid@0.6.0` 与升级 `@tidaltolabs/markdown-echarts@0.6.0`、`@tidaltolabs/markdown-document@0.6.0`、`@tidaltolabs/markdown-docx@0.6.0`），移除过时的 `pnpm-workspace.yaml` 旧版本 `overrides`。
 
 ## [0.5.0] - 2026-12-11
 

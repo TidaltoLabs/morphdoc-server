@@ -88,6 +88,7 @@ try {
   const caps = await capResp.json();
   assert.ok(Array.isArray(caps.formats) && caps.formats.includes("docx"), "应注册 docx 格式处理器");
   assert.ok(caps.docx && typeof caps.docx.status === "string", "capabilities 应返回 docx 运行时状态");
+  assert.ok(caps.assets && Array.isArray(caps.assets.formats) && caps.assets.formats.includes("png"), "capabilities 应声明 assets 图表渲染能力");
 
   const themesResp = await fetch(`${baseUrl}/api/v1/themes`, {
     headers: { Authorization: `Bearer ${apiKey}` }
@@ -149,12 +150,50 @@ try {
   });
   assert.equal(afterConsume.status, 410, "阅后即焚二次下载应返回 410");
 
+  // 5. 零浏览器图表校验与超分 PNG 直出校验
+  const mmdValResp = await fetch(`${baseUrl}/api/v1/validate/mermaid`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+    body: JSON.stringify({ code: "flowchart LR\nA[开始]-->B[结束]", theme: "aurora-glass" })
+  });
+  assert.equal(mmdValResp.status, 200);
+  const mmdVal = await mmdValResp.json();
+  assert.equal(mmdVal.valid, true);
+
+  const mmdPngResp = await fetch(`${baseUrl}/api/v1/render/mermaid`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+    body: JSON.stringify({
+      code: "flowchart LR\nA[开始]-->B[结束]",
+      preset: "im-card",
+      theme: "aurora-glass"
+    })
+  });
+  assert.equal(mmdPngResp.status, 200);
+  const mmdPng = Buffer.from(await mmdPngResp.arrayBuffer());
+  assert.equal(mmdPng.subarray(0, 4).toString("hex"), "89504e47");
+
+  const ecPngResp = await fetch(`${baseUrl}/api/v1/render/echarts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+    body: JSON.stringify({
+      yaml: "version: 1\noption:\n  xAxis:\n    type: category\n    data: [A, B]\n  yAxis:\n    type: value\n  series:\n    - type: bar\n      data: [10, 20]",
+      theme: "midnight-glass",
+      scale: 2
+    })
+  });
+  assert.equal(ecPngResp.status, 200);
+  const ecPng = Buffer.from(await ecPngResp.arrayBuffer());
+  assert.equal(ecPng.subarray(0, 4).toString("hex"), "89504e47");
+
   console.log(
     JSON.stringify({
       ok: true,
       themesCount: themes.length,
       syncPdfBytes: syncPdf.byteLength,
-      asyncPdfBytes: asyncPdf.byteLength
+      asyncPdfBytes: asyncPdf.byteLength,
+      mermaidPngBytes: mmdPng.byteLength,
+      echartsPngBytes: ecPng.byteLength
     })
   );
 } catch (error) {

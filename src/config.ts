@@ -7,6 +7,8 @@ import { resolve } from "node:path";
 
 export type RemoteImageAllowlist = "*" | readonly string[];
 
+export type AssetOutputFormat = "png" | "webp" | "jpeg" | "svg";
+
 export interface ServiceConfig {
   /** 服务监听地址，默认 127.0.0.1（容器环境显式设为 0.0.0.0） */
   host: string;
@@ -56,6 +58,26 @@ export interface ServiceConfig {
   artifactTempDir: string;
   /** 临时产物目录总字节上限，默认 256 MiB */
   artifactMaxTotalBytes: number;
+  /** 图表资产默认输出格式（png | webp | jpeg | svg），默认 png */
+  defaultAssetFormat: AssetOutputFormat;
+  /** 图表资产默认超分倍率（1 ~ 4），默认 2 */
+  defaultAssetScale: number;
+  /** 图表资产默认画布外边距（px，0 ~ 512），默认 16 */
+  defaultAssetPadding: number;
+  /** WebP / JPEG 默认编码质量（1 ~ 100），默认 92 */
+  defaultAssetQuality: number;
+  /** Mermaid 图表默认视觉预设，默认 aurora-glass */
+  defaultMermaidTheme: string;
+  /** ECharts 图表默认主题，默认 document */
+  defaultEchartsTheme: string;
+  /** 图表物理输出单边最大像素上限，默认 8192 */
+  assetMaxEdgePx: number;
+  /** 图表物理输出总像素上限，默认 33554432 (32MP) */
+  assetMaxTotalPixels: number;
+  /** 单个图表输出二进制体积上限（字节），默认 20 MiB */
+  assetMaxOutputBytes: number;
+  /** 允许接收的图表源码（YAML / Mermaid）最大字节数，默认 512 KiB */
+  maxAssetSourceBytes: number;
 }
 
 function parseIntClamped(
@@ -68,6 +90,30 @@ function parseIntClamped(
   const parsed = Number.parseInt(raw.trim(), 10);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(max, Math.max(min, parsed));
+}
+
+function parseFloatClamped(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  if (!raw || !raw.trim()) return fallback;
+  const parsed = Number.parseFloat(raw.trim());
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(parsed * 1000) / 1000));
+}
+
+function parseAssetFormat(
+  raw: string | undefined,
+  fallback: AssetOutputFormat
+): AssetOutputFormat {
+  if (!raw || !raw.trim()) return fallback;
+  const lower = raw.trim().toLowerCase();
+  if (lower === "png" || lower === "webp" || lower === "jpeg" || lower === "svg") {
+    return lower;
+  }
+  return fallback;
 }
 
 function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
@@ -179,6 +225,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
       256 * 1024 * 1024,
       1024 * 1024,
       4 * 1024 * 1024 * 1024
+    ),
+    defaultAssetFormat: parseAssetFormat(env.DEFAULT_ASSET_FORMAT, "png"),
+    defaultAssetScale: parseFloatClamped(env.DEFAULT_ASSET_SCALE, 2, 1, 4),
+    defaultAssetPadding: parseIntClamped(env.DEFAULT_ASSET_PADDING, 16, 0, 512),
+    defaultAssetQuality: parseIntClamped(env.DEFAULT_ASSET_QUALITY, 92, 1, 100),
+    defaultMermaidTheme: env.DEFAULT_MERMAID_THEME?.trim() || "aurora-glass",
+    defaultEchartsTheme: env.DEFAULT_ECHARTS_THEME?.trim() || "document",
+    assetMaxEdgePx: parseIntClamped(env.ASSET_MAX_EDGE_PX, 8192, 256, 16384),
+    assetMaxTotalPixels: parseIntClamped(
+      env.ASSET_MAX_TOTAL_PIXELS,
+      33_554_432,
+      65_536,
+      67_108_864
+    ),
+    assetMaxOutputBytes: parseIntClamped(
+      env.ASSET_MAX_OUTPUT_BYTES,
+      20 * 1024 * 1024,
+      65_536,
+      64 * 1024 * 1024
+    ),
+    maxAssetSourceBytes: parseIntClamped(
+      env.MAX_ASSET_SOURCE_BYTES,
+      512 * 1024,
+      1024,
+      4 * 1024 * 1024
     )
   };
 }

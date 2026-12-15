@@ -39,6 +39,21 @@ import {
   type DocxMediaRenderDimensions,
   type DocxMediaRenderHost
 } from "@tidaltolabs/markdown-docx/browser";
+import {
+  renderStandaloneECharts,
+  type StandaloneEChartsGeometryPlan
+} from "@tidaltolabs/markdown-echarts/browser";
+import {
+  frameMermaidSvg,
+  parseSvgViewBoxSize,
+  planMermaidRenderGeometry
+} from "@tidaltolabs/markdown-mermaid";
+import { createBundledMermaidElkRenderer } from "@tidaltolabs/markdown-mermaid/loader-elk";
+import type {
+  BrowserAssetRenderResult,
+  EChartsAssetRenderInput,
+  MermaidAssetRenderInput
+} from "../formats/asset-types.js";
 
 declare global {
   interface Window {
@@ -50,6 +65,10 @@ declare global {
       payload: PagedDocumentPayload,
       dimensions: DocxMediaRenderDimensions
     ) => Promise<DocxMediaCapturePlan>;
+    __MORPHDOC_RENDER_ASSET__?: {
+      renderMermaid(input: MermaidAssetRenderInput): Promise<BrowserAssetRenderResult>;
+      renderECharts(input: EChartsAssetRenderInput): Promise<BrowserAssetRenderResult>;
+    };
   }
 }
 
@@ -248,4 +267,155 @@ window.__MORPHDOC_RENDER_DOCX_MEDIA__ = async (
   }
   const host = new MorphdocDocxMediaHost(outputRoot);
   return renderDocxMediaCapturePlan(host, outputRoot, payload, dimensions);
+};
+
+let sharedMermaidRenderer: ReturnType<typeof createBundledMermaidElkRenderer> | null = null;
+
+function prepareAssetStage(width: number, height: number, background: string): HTMLElement {
+  const pagingRoot = document.querySelector<HTMLElement>("#paging-output");
+  if (pagingRoot) {
+    pagingRoot.style.display = "none";
+    pagingRoot.replaceChildren();
+  }
+  document.documentElement.style.margin = "0";
+  document.documentElement.style.padding = "0";
+  document.documentElement.style.background = "transparent";
+  document.body.style.margin = "0";
+  document.body.style.padding = "0";
+  document.body.style.background = "transparent";
+  document.body.style.overflow = "hidden";
+
+  const stage = document.querySelector<HTMLElement>("#asset-stage");
+  if (!stage) {
+    throw new Error("缺少图表资产舞台节点 #asset-stage");
+  }
+  stage.replaceChildren();
+  stage.style.position = "fixed";
+  stage.style.left = "0";
+  stage.style.top = "0";
+  stage.style.display = "block";
+  stage.style.width = `${width}px`;
+  stage.style.height = `${height}px`;
+  stage.style.margin = "0";
+  stage.style.padding = "0";
+  stage.style.overflow = "hidden";
+  stage.style.background = background === "transparent" ? "transparent" : background;
+  return stage;
+}
+
+async function waitForAssetPaint(): Promise<void> {
+  if (document.fonts) {
+    await document.fonts.ready;
+  }
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
+}
+
+function frameEChartsSvgWithPadding(
+  chartSvg: string,
+  geometry: StandaloneEChartsGeometryPlan,
+  background: string
+): string {
+  const match = /<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/i.exec(chartSvg.trim());
+  if (!match) {
+    throw new Error("ECharts 未输出有效 <svg> 根元素");
+  }
+  const innerAttrs = (match[1] ?? "")
+    .replaceAll(/\swidth\s*=\s*["'][^"']*["']/gi, "")
+    .replaceAll(/\sheight\s*=\s*["'][^"']*["']/gi, "")
+    .replaceAll(/\sx\s*=\s*["'][^"']*["']/gi, "")
+    .replaceAll(/\sy\s*=\s*["'][^"']*["']/gi, "")
+    .replaceAll(/\sxmlns\s*=\s*["'][^"']*["']/gi, "");
+  const innerBody = match[2] ?? "";
+  const bgLayer =
+    background && background.toLowerCase() !== "transparent"
+      ? `<rect width="100%" height="100%" fill="${background}"/>`
+      : "";
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${geometry.canvasWidth}" height="${geometry.canvasHeight}"` +
+    ` viewBox="0 0 ${geometry.canvasWidth} ${geometry.canvasHeight}">` +
+    bgLayer +
+    `<svg${innerAttrs} x="${geometry.padding}" y="${geometry.padding}"` +
+    ` width="${geometry.logicalWidth}" height="${geometry.logicalHeight}">` +
+    `${innerBody}</svg></svg>`
+  );
+}
+
+window.__MORPHDOC_RENDER_ASSET__ = {
+  async renderMermaid(input: MermaidAssetRenderInput): Promise<BrowserAssetRenderResult> {
+    if (document.fonts) {
+      await document.fonts.ready;
+    }
+    if (!sharedMermaidRenderer) {
+      sharedMermaidRenderer = createBundledMermaidElkRenderer({ idPrefix: "morphdoc-mmd" });
+    }
+    const { layoutUsed, svg } = await sharedMermaidRenderer.renderSvg(input.code, {
+      preset: input.theme,
+      strictPreset: true,
+      ...(input.layout ? { layout: input.layout } : {}),
+      ...(input.fontFamily ? { fontFamily: input.fontFamily } : {}),
+      ...(input.fontSize ? { fontSize: input.fontSize } : {})
+    });
+
+    const naturalSize = parseSvgViewBoxSize(svg);
+    const geometry = planMermaidRenderGeometry(
+      naturalSize,
+      input.geometryInput,
+      input.limits
+    );
+    const framedSvg = frameMermaidSvg(svg, geometry, { background: input.background });
+    const stage = prepareAssetStage(
+      geometry.canvasWidth,
+      geometry.canvasHeight,
+      input.background
+    );
+    stage.innerHTML = framedSvg;
+    await waitForAssetPaint();
+
+    return {
+      svg: framedSvg,
+      theme: input.theme,
+      background: input.background,
+      layoutUsed,
+      geometry
+    };
+  },
+
+  async renderECharts(input: EChartsAssetRenderInput): Promise<BrowserAssetRenderResult> {
+    if (document.fonts) {
+      await document.fonts.ready;
+    }
+    const scratchHost = document.createElement("div");
+    const scratchStage = prepareAssetStage(1280, 720, input.background);
+    scratchStage.appendChild(scratchHost);
+
+    const rendered = await renderStandaloneECharts(scratchHost, input.spec, {
+      ...input.geometryInput,
+      theme: input.theme,
+      backgroundColor: input.background,
+      limits: input.limits,
+      ...(input.layoutMode ? { layoutMode: input.layoutMode } : {})
+    });
+
+    const framedSvg = frameEChartsSvgWithPadding(
+      rendered.svg,
+      rendered.geometry,
+      rendered.backgroundColor
+    );
+    const stage = prepareAssetStage(
+      rendered.geometry.canvasWidth,
+      rendered.geometry.canvasHeight,
+      rendered.backgroundColor
+    );
+    stage.innerHTML = framedSvg;
+    await waitForAssetPaint();
+
+    return {
+      svg: framedSvg,
+      theme: rendered.theme,
+      background: rendered.backgroundColor,
+      geometry: rendered.geometry
+    };
+  }
 };

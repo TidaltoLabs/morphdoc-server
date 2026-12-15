@@ -1,7 +1,7 @@
 ---
 title: M06 · 高清图表资产渲染引擎与零浏览器校验
 type: milestone
-status: in_progress
+status: completed
 version: 0.6.0
 updated: 2026-12-15
 ---
@@ -40,7 +40,11 @@ updated: 2026-12-15
 
 ## 5. 验收门禁
 
-- `[ ]` `pnpm run build` 与 `pnpm run typecheck` 零错误通过；
-- `[ ]` `pnpm run test:coverage` 全部单元与真实 Playwright Chromium 端到端测试通过（含 `mermaid`/`echarts` 多格式超分渲染、透明底、尺寸/预设/默认兜底、零浏览器校验及防 OOM 上限测试），且满足 `AGENTS.md` 覆盖率门禁；
-- `[ ]` `pnpm run smoke` 真实 HTTP 进程冒烟通过；
-- `[ ]` `docs/reviews/` 一致性审查归档完成。
+- `[x]` `pnpm run build` 与 `pnpm run typecheck` 零错误通过；
+- `[x]` `pnpm run test:coverage` 全部单元与真实 Playwright Chromium 端到端测试通过（7 个测试文件、29/29 用例全通过；全仓 Stmts 82.39% / Lines 83.33%、`src/config.ts` Stmts 96.15% / Lines 97.61%、`src/formats/asset-service.ts` Stmts 82% / Lines 83.07%，满足 `AGENTS.md` 覆盖率门禁）；
+- `[x]` `pnpm run smoke` 真实 HTTP 进程冒烟通过（`themesCount=15`、`syncPdfBytes=33730`、`asyncPdfBytes=78918`、`mermaidPngBytes=17066`、`echartsPngBytes=67011`）；
+- `[x]` `docs/reviews/` 一致性审查归档完成（见 [R3 审查报告](../reviews/R3-m06-audit.md)）。
+
+## 6. 进度记录
+
+- **2026-12-15**：完成 `0.6.0` 全生态锁步依赖对齐，实现轻量单图舞台、Mermaid/ECharts 超分渲染与零浏览器校验接口、两级默认值兜底与抗 OOM 限制；通过 `pnpm run check` 与 `pnpm run smoke` 全量门禁并完成 `R3` 审查归档。

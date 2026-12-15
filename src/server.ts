@@ -20,6 +20,7 @@ import { ZodError } from "zod";
 import { createStorageRuntime, type StorageRuntime } from "./adapters/factory.js";
 import type { ServiceConfig } from "./config.js";
 import { DocxRuntimeUnavailableError, DocxService } from "./formats/docx-service.js";
+import { AssetService } from "./formats/asset-service.js";
 import { UnsupportedFormatError } from "./formats/output-format.js";
 import {
   InvalidRenderParamsError,
@@ -92,6 +93,7 @@ export interface ServerDependencies {
   gate?: ConcurrencyGate | undefined;
   themes?: ThemeRegistry | undefined;
   docxService?: DocxService | undefined;
+  assetService?: AssetService | undefined;
   storage?: StorageRuntime | undefined;
   logger?: boolean | undefined;
 }
@@ -102,6 +104,7 @@ export interface CreatedServer {
   gate: ConcurrencyGate;
   themes: ThemeRegistry;
   docxService: DocxService;
+  assetService: AssetService;
   renderService: RenderService;
   jobs: AsyncJobCoordinator;
   storage: StorageRuntime;
@@ -162,6 +165,13 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     new DocxService({
       config,
       themes,
+      pool
+    });
+  const assetService =
+    deps.assetService ??
+    new AssetService({
+      config,
+      gate,
       pool
     });
   const renderService = new RenderService({
@@ -310,6 +320,7 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       supportedPaperFormats,
       formats: renderService.formats.listFormats(),
       docx,
+      assets: assetService.getCapabilities(),
       themesCount: list.length,
       authEnabled: config.apiKeys.length > 0,
       limits: {
@@ -558,6 +569,88 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       reqAbort.signal
     );
     return reply.code(200).send(rendered);
+  });
+
+  app.post("/api/v1/validate/mermaid", async (request, reply) => {
+    const result = assetService.validateMermaid(request.body ?? {});
+    return reply.code(200).send(result);
+  });
+
+  app.post("/api/v1/validate/echarts", async (request, reply) => {
+    const result = assetService.validateECharts(request.body ?? {});
+    return reply.code(200).send(result);
+  });
+
+  app.post("/api/v1/render/mermaid", async (request, reply) => {
+    const reqAbort = new AbortController();
+    reply.raw.once("close", () => {
+      if (!reply.raw.writableEnded) {
+        reqAbort.abort(new Error("客户端断开连接"));
+      }
+    });
+
+    const outcome = await assetService.renderMermaid(
+      request.body ?? {},
+      resolveBaseOrigin(),
+      reqAbort.signal
+    );
+    const encodedName = encodeRfc5987(outcome.fileName);
+
+    const builder = reply
+      .code(200)
+      .header("Content-Type", outcome.contentType)
+      .header(
+        "Content-Disposition",
+        `inline; filename="mermaid.${outcome.format}"; filename*=UTF-8''${encodedName}`
+      )
+      .header("Cache-Control", "no-store")
+      .header("Server-Timing", formatServerTiming(outcome.timings, outcome.renderMs))
+      .header("X-Image-Width", String(outcome.width))
+      .header("X-Image-Height", String(outcome.height))
+      .header("X-Image-Scale", String(outcome.scale))
+      .header("X-Asset-Format", outcome.format)
+      .header("X-Theme-Id", outcome.theme)
+      .header("X-Render-Ms", String(outcome.renderMs))
+      .header("X-Blocked-Requests", String(outcome.blockedRequests));
+
+    if (outcome.layoutUsed) {
+      builder.header("X-Layout-Used", outcome.layoutUsed);
+    }
+    return builder.send(outcome.data);
+  });
+
+  app.post("/api/v1/render/echarts", async (request, reply) => {
+    const reqAbort = new AbortController();
+    reply.raw.once("close", () => {
+      if (!reply.raw.writableEnded) {
+        reqAbort.abort(new Error("客户端断开连接"));
+      }
+    });
+
+    const outcome = await assetService.renderECharts(
+      request.body ?? {},
+      resolveBaseOrigin(),
+      reqAbort.signal
+    );
+    const encodedName = encodeRfc5987(outcome.fileName);
+
+    return reply
+      .code(200)
+      .header("Content-Type", outcome.contentType)
+      .header(
+        "Content-Disposition",
+        `inline; filename="echarts.${outcome.format}"; filename*=UTF-8''${encodedName}`
+      )
+      .header("Cache-Control", "no-store")
+      .header("Server-Timing", formatServerTiming(outcome.timings, outcome.renderMs))
+      .header("X-Image-Width", String(outcome.width))
+      .header("X-Image-Height", String(outcome.height))
+      .header("X-Image-Scale", String(outcome.scale))
+      .header("X-Asset-Format", outcome.format)
+      .header("X-Theme-Id", outcome.theme)
+      .header("X-Render-Ms", String(outcome.renderMs))
+      .header("X-Blocked-Requests", String(outcome.blockedRequests))
+      .send(outcome.data);
   });
 
   app.post("/api/v1/render/pdf", async (request, reply) => {
@@ -980,6 +1073,7 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
     gate,
     themes,
     docxService,
+    assetService,
     renderService,
     jobs,
     storage,

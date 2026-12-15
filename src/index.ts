@@ -6,9 +6,25 @@
 export {
   loadConfig,
   parseRemoteImageAllowlist,
+  type AssetOutputFormat,
   type RemoteImageAllowlist,
   type ServiceConfig
 } from "./config.js";
+export {
+  AssetService,
+  ASSET_RENDER_PRESETS,
+  echartsRenderRequestSchema,
+  echartsValidateRequestSchema,
+  mermaidRenderRequestSchema,
+  mermaidValidateRequestSchema,
+  type AssetCapabilitiesSnapshot,
+  type AssetPresetId,
+  type AssetPresetSpec,
+  type AssetRenderArtifact,
+  type AssetServiceDependencies,
+  type EChartsValidationResponse,
+  type MermaidValidationResponse
+} from "./formats/asset-service.js";
 export {
   createMorphdocServer,
   type CreatedServer,

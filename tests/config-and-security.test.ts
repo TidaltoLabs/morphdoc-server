@@ -37,6 +37,16 @@ describe("config 环境变量解析", () => {
     expect(def.remoteImageAllowlist).toEqual([]);
     expect(def.jobStoreDriver).toBe("memory");
     expect(def.artifactStoreDriver).toBe("local-temp");
+    expect(def.defaultAssetFormat).toBe("png");
+    expect(def.defaultAssetScale).toBe(2);
+    expect(def.defaultAssetPadding).toBe(16);
+    expect(def.defaultAssetQuality).toBe(92);
+    expect(def.defaultMermaidTheme).toBe("aurora-glass");
+    expect(def.defaultEchartsTheme).toBe("document");
+    expect(def.assetMaxEdgePx).toBe(8192);
+    expect(def.assetMaxTotalPixels).toBe(33_554_432);
+    expect(def.assetMaxOutputBytes).toBe(20 * 1024 * 1024);
+    expect(def.maxAssetSourceBytes).toBe(512 * 1024);
 
     const custom = loadConfig({
       HOST: "0.0.0.0",
@@ -53,7 +63,17 @@ describe("config 环境变量解析", () => {
       REMOTE_IMAGE_ALLOWLIST: '["https://cdn.example.com/img/"]',
       REMOTE_IMAGE_ALLOW_PRIVATE_IP: "true",
       JOB_TTL_MS: "30000",
-      JOB_MAX_RECORDS: "50"
+      JOB_MAX_RECORDS: "50",
+      DEFAULT_ASSET_FORMAT: "WEBP",
+      DEFAULT_ASSET_SCALE: "3.5",
+      DEFAULT_ASSET_PADDING: "24",
+      DEFAULT_ASSET_QUALITY: "120",
+      DEFAULT_MERMAID_THEME: "midnight-glass",
+      DEFAULT_ECHARTS_THEME: "dark",
+      ASSET_MAX_EDGE_PX: "4096",
+      ASSET_MAX_TOTAL_PIXELS: "16777216",
+      ASSET_MAX_OUTPUT_BYTES: "10485760",
+      MAX_ASSET_SOURCE_BYTES: "262144"
     });
     expect(custom.host).toBe("0.0.0.0");
     expect(custom.apiKeys).toEqual(["k1", "k2"]);
@@ -68,6 +88,23 @@ describe("config 环境变量解析", () => {
     expect(custom.remoteImageEnabled).toBe(true);
     expect(custom.remoteImageAllowlist).toEqual(["https://cdn.example.com/img/"]);
     expect(custom.remoteImageAllowPrivateIp).toBe(true);
+    expect(custom.defaultAssetFormat).toBe("webp");
+    expect(custom.defaultAssetScale).toBe(3.5);
+    expect(custom.defaultAssetPadding).toBe(24);
+    expect(custom.defaultAssetQuality).toBe(100);
+    expect(custom.defaultMermaidTheme).toBe("midnight-glass");
+    expect(custom.defaultEchartsTheme).toBe("dark");
+    expect(custom.assetMaxEdgePx).toBe(4096);
+    expect(custom.assetMaxTotalPixels).toBe(16_777_216);
+    expect(custom.assetMaxOutputBytes).toBe(10_485_760);
+    expect(custom.maxAssetSourceBytes).toBe(262_144);
+
+    const invalidAssetCfg = loadConfig({
+      DEFAULT_ASSET_FORMAT: "bmp",
+      DEFAULT_ASSET_SCALE: "not-a-num"
+    });
+    expect(invalidAssetCfg.defaultAssetFormat).toBe("png");
+    expect(invalidAssetCfg.defaultAssetScale).toBe(2);
 
     expect(parseRemoteImageAllowlist("*")).toBe("*");
     expect(parseRemoteImageAllowlist("https://a.com,*")).toBe("*");
