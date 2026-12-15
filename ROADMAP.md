@@ -2,12 +2,14 @@
 title: morphdoc-server 路线图
 type: roadmap
 status: active
-updated: 2026-12-10
+updated: 2026-12-15
 ---
 
 # ROADMAP.md
 
 本文件是 `TidaltoLabs/morphdoc-server` 里程碑与版本号映射的唯一权威。变更记录见 [CHANGELOG](CHANGELOG.md)，开发规约见 [AGENTS](AGENTS.md)。
+
+> **全生态锁步策略（自 `v0.6.0` 起生效）**：`morphdoc-server` 与 `TidaltoLabs/markdown-kit` 全生态保持主次版本号严格同步对齐（如 `0.6.0` 对应 `M06`），消费同一锁步版本的基础包。
 
 ## 里程碑规划
 
@@ -17,9 +19,10 @@ updated: 2026-12-10
 | [M02 · 异步任务引擎、端口抽象与过程可观测性](docs/milestones/M02-async-jobs-and-observability.md) | `0.2.0` | `JobStore`/`ArtifactStore`/`JobEventBus` 标准端口与零依赖默认实现、异步任务状态机、SSE 阶段事件流与取消控制 | ✅ 已验收 |
 | [M03 · 容器交付、端到端验证与基线冻结](docs/milestones/M03-container-delivery-and-freeze.md) | `0.3.0` | 多阶段容器 Dockerfile、Compose 零依赖编排、全链路冒烟脚本与 `eng-audit` 审查基线冻结 | ✅ 已验收 |
 | M04 · 输出格式扩展（DOCX 引擎集成与双变体基座） | `0.4.z` | 基于 `@tidaltolabs/markdown-docx` 接入可选 DOCX 渲染（同步+异步）、Library 导出、`FONT_PACK_ROOT` 字体包加载及 `:0.4.1`/`:0.4.1-full` 双架构基座镜像 | ✅ 已验收 |
-| M05 · 分布式适配器与 Webhook 事件通知 | `0.5.z` | 基于既有标准端口提供 Redis `JobStore`、S3/MinIO `ArtifactStore` 与状态转移 Webhook 回调订阅器 | ⏳ 未来扩展 |
-
-> 注：M03 发版前若消费尚未发布至 npm 的本地 `@tidaltolabs/markdown-document`，需在发布公开容器镜像前将 `package.json` 依赖锁定为 npm 正式版本 `0.1.0`。
+| M05 · 公开文档预处理、主题资产端点与受校验字体包基座 | `0.5.0` | 接入 `@tidaltolabs/markdown-font-pack` 与 `@tidaltolabs/markdown-document@0.2.0`，暴露公开主题 CSS/资产、字体包 Web 端点及纯 Node 端文档预处理接口 | ✅ 已验收 |
+| [M06 · 高清图表资产渲染引擎与零浏览器校验](docs/milestones/M06-asset-rendering-engine.md) | `0.6.0` | 精确锁定全生态 `0.6.0`，新增轻量单图舞台与 CDP 超分截屏，支持 Mermaid 与 ECharts YAML 直出超分 PNG/WebP/JPEG/SVG、零浏览器校验、预设与两级默认值兜底 | 🚧 进行中 |
+| M07 · Markdown 卡片长图、分页截图与整篇批量抽图 | `0.7.0` | 支持 Markdown 连续长图、文档分页转高清 PNG/封面缩略图、整篇图表批量抽取（面向 IM 卡片交付）与公式/表格片段图 | ⏳ 规划中 |
+| M08 · 分布式适配器与 Webhook 事件通知 | `0.8.0` | 基于既有标准端口提供 Redis `JobStore`、S3/MinIO `ArtifactStore` 与状态转移 Webhook 回调订阅器 | ⏳ 未来扩展 |
 
 ## 决策索引
 

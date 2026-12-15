@@ -60,3 +60,19 @@ flowchart TB
 | C12 | 任务状态机转移严格受 `canTransitionJobStatus` 保护，终态不可逆 | `job-state-and-stores.test.ts` |
 | C13 | 运行中任务取消触发 `AbortSignal`，立即销毁 Playwright Context 释放并发槽位 | `async-jobs-e2e.test.ts` |
 | C14 | 产物支持 TTL 自动清扫、`consumeOnce` 阅后即焚及进程优雅退出全量清除 | `job-state-and-stores.test.ts` |
+
+## 四、M06 架构校准：轻量单图资产舞台（Asset Stage）与 CDP 超分截屏
+
+自 `0.6.0`（M06）起，在不影响既有 `HeadlessPagedRuntime` 分页文档链路的前提下，新增一条并行、绕开 Paged.js 的轻量单图资产渲染通道：
+
+```mermaid
+flowchart LR
+    Req["POST /api/v1/render/{mermaid,echarts}"] --> Norm["AssetRenderService<br/>两级默认值兜底 + 像素硬上限预检"]
+    Norm --> Gate["ConcurrencyGate + BrowserPool<br/>(严格断网 + 仅回环)"]
+    Gate --> Stage["window.__MORPHDOC_RENDER_ASSET__<br/>轻量单图舞台（跳过 Paged.js）"]
+    Stage -->|"format=svg"| SvgOut["规范化矢量 SVG 直出"]
+    Stage -->|"format=png/webp/jpeg"| CdpOut["CDP Page.captureScreenshot<br/>(captureBeyondViewport + scale 超分)"]
+```
+
+- **底层能力同源**：几何规划、安全校验、主题元数据与独立渲染原语下沉至 `@tidaltolabs/markdown-echarts@0.6.0` 与 `@tidaltolabs/markdown-mermaid@0.6.0`，服务端只负责参数归一化、安全边界校验与 CDP 栅格化交付。
+- **零浏览器预检**：`/api/v1/validate/{mermaid,echarts}` 直接在 Node 侧调用同源校验器，不申请浏览器槽位。
