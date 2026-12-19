@@ -7,17 +7,97 @@
 /** 支持的文档异步/同步渲染输出格式 */
 export type DocumentRenderFormat = "pdf" | "preview-html" | "docx";
 
+/** 支持的独立图表资产输出格式（运行时只读白名单） */
+export const ASSET_OUTPUT_FORMATS = ["png", "webp", "jpeg", "svg"] as const;
 /** 支持的独立图表资产输出格式 */
-export type AssetOutputFormat = "png" | "webp" | "jpeg" | "svg";
+export type AssetOutputFormat = (typeof ASSET_OUTPUT_FORMATS)[number];
 
+/** 支持的独立图表渲染预设标识（运行时只读白名单） */
+export const ASSET_PRESET_IDS = [
+  "im-card",
+  "hd",
+  "slide-16x9",
+  "print-300dpi",
+  "uhd-4k"
+] as const;
 /** 支持的独立图表渲染预设标识 */
-export type AssetPresetId = "im-card" | "hd" | "slide-16x9" | "print-300dpi" | "uhd-4k";
+export type AssetPresetId = (typeof ASSET_PRESET_IDS)[number];
 
+/** 支持的 Mermaid 布局模式（运行时只读白名单） */
+export const MERMAID_LAYOUT_MODES = ["auto", "elk", "dagre"] as const;
 /** 支持的 Mermaid 布局模式 */
-export type MermaidLayoutMode = "auto" | "elk" | "dagre";
+export type MermaidLayoutMode = (typeof MERMAID_LAYOUT_MODES)[number];
 
+/** 支持的 Mermaid 尺寸适配模式（运行时只读白名单） */
+export const MERMAID_FIT_MODES = ["intrinsic", "width", "contain"] as const;
 /** 支持的 Mermaid 尺寸适配模式 */
-export type MermaidFitMode = "intrinsic" | "width" | "contain";
+export type MermaidFitMode = (typeof MERMAID_FIT_MODES)[number];
+
+/** 独立图表渲染预设规格 */
+export interface AssetPresetSpec {
+  id: AssetPresetId;
+  label: string;
+  description: string;
+  width?: number;
+  height?: number;
+  outputWidth?: number;
+  outputHeight?: number;
+  scale: number;
+  padding: number;
+  mermaidFit?: MermaidFitMode;
+}
+
+/** 5 档标准图表渲染预设规格与中文描述表（零第三方依赖，作为服务端与宿主前端单一事实源） */
+export const ASSET_RENDER_PRESETS: Readonly<Record<AssetPresetId, Readonly<AssetPresetSpec>>> = {
+  "im-card": {
+    id: "im-card",
+    label: "IM 卡片高清图",
+    description: "适配飞书/钉钉/企业微信图文卡片的 2x 超分宽度图",
+    width: 960,
+    scale: 2,
+    padding: 16,
+    mermaidFit: "width"
+  },
+  hd: {
+    id: "hd",
+    label: "1080p 高清图",
+    description: "适合网页报告与日常插图的 1920px 档 2x 输出",
+    width: 960,
+    height: 540,
+    scale: 2,
+    padding: 16,
+    mermaidFit: "contain"
+  },
+  "slide-16x9": {
+    id: "slide-16x9",
+    label: "PPT 16:9 宽屏大图",
+    description: "等比居中适配幻灯片 1920x1080 画布的 2x 超分图",
+    width: 1280,
+    height: 720,
+    scale: 2,
+    padding: 24,
+    mermaidFit: "contain"
+  },
+  "print-300dpi": {
+    id: "print-300dpi",
+    label: "印刷级 3x 超分图",
+    description: "面向出版印刷与 Word/PDF 嵌入的高密度 3x 超分图",
+    width: 1200,
+    scale: 3,
+    padding: 20,
+    mermaidFit: "intrinsic"
+  },
+  "uhd-4k": {
+    id: "uhd-4k",
+    label: "4K 超清大图",
+    description: "3840x2160 4K 分辨率物理输出",
+    width: 1280,
+    height: 720,
+    scale: 3,
+    padding: 24,
+    mermaidFit: "contain"
+  }
+};
 
 /** 异步渲染任务状态 */
 export type RenderJobStatus =
@@ -39,6 +119,7 @@ export const MORPHDOC_ENDPOINTS = {
   themeCss: (themeId: string) => `/api/v1/themes/${encodeURIComponent(themeId)}/css`,
   themeAsset: (themeId: string, assetPath: string) =>
     `/api/v1/themes/${encodeURIComponent(themeId)}/assets/${assetPath
+      .replace(/^\/+/u, "")
       .split("/")
       .map((s) => encodeURIComponent(s))
       .join("/")}`,
@@ -302,7 +383,7 @@ export interface MermaidRenderRequestDto extends CommonAssetRenderOptionsDto {
   fit?: MermaidFitMode | undefined;
   minWidth?: number | undefined;
   fontFamily?: string | undefined;
-  fontSize?: number | undefined;
+  fontSize?: string | undefined;
 }
 
 /** ECharts 单图渲染请求 DTO */
@@ -310,7 +391,7 @@ export interface EChartsRenderRequestDto extends CommonAssetRenderOptionsDto {
   yaml: string;
   theme?: string | undefined;
   autoExpand?: boolean | undefined;
-  layoutMode?: string | undefined;
+  layoutMode?: "card" | "expanded" | undefined;
 }
 
 /** `Server-Timing` 响应头解析项 */

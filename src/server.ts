@@ -70,9 +70,9 @@ const packageVersion = (() => {
       ? resolve(__dirname, "../package.json")
       : resolve(__dirname, "../../package.json");
     const parsed = JSON.parse(readFileSync(pkgPath, "utf-8")) as { version?: string };
-    return parsed.version || "0.8.0";
+    return parsed.version || "0.8.1";
   } catch {
-    return "0.8.0";
+    return "0.8.1";
   }
 })();
 

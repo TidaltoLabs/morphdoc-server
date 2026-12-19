@@ -6,6 +6,21 @@
 
 - 规划后续扩展里程碑：M07（Markdown 卡片长图、分页截图与整篇批量抽图）、M08（Redis/S3 分布式适配器与 Webhook 回调）。
 
+## [0.8.1] - 2026-12-19
+
+### 新增与增强
+
+- `@tidaltolabs/morphdoc-server/contracts` 导出零重依赖运行时常量白名单（`ASSET_OUTPUT_FORMATS`、`ASSET_PRESET_IDS`、`MERMAID_LAYOUT_MODES`、`MERMAID_FIT_MODES`）与 5 档预设描述表 `ASSET_RENDER_PRESETS`；`src/formats/asset-service.ts` 反向单源导入。
+- `@tidaltolabs/morphdoc-server/client` 补齐 `getThemeAsset(themeId, assetPath, opts?)` 与 `getFontPackWebAsset(packId, packVersion, faceId, opts?)`（完整透传 `headers` 含 `etag`/`content-type` 与 `bytes`）。
+- 全部 `@tidaltolabs/*` 依赖锁步升级至 `markdown-kit@0.8.1`。
+
+### 瘦身与修复
+
+- `ThemeRegistry.getDocxFonts()` 直接委托 `@tidaltolabs/markdown-document/node` 新增的 `readThemeFontAssets()`，彻底消除重复字体包解析逻辑，并透传 `allowedAssetExtensions` 白名单。
+- 修复 `subscribeJobEvents` 跨 Chunk 切割 `\r\n\r\n` 边界导致漏识别帧分隔符的缺陷，以及误继承全局 HTTP `timeoutMs` 导致长任务 SSE 流被提前中断的问题。
+- 修复契约漂移：`MermaidRenderRequestDto.fontSize` 修正为 `string | undefined`、`EChartsRenderRequestDto.layoutMode` 收窄为 `"card" | "expanded" | undefined`、`MORPHDOC_ENDPOINTS.themeAsset` 剥离 `assetPath` 前导 `/`。
+- 校准 `README.md` 与 `deploy/compose.yaml` 全部镜像标签为 `0.8.1` / `0.8.1-full`，更新 `src/server.ts` 兜底版本号至 `0.8.1`，并补充 `/contracts` 与 `/client` 说明。
+
 ## [0.8.0] - 2026-12-19
 
 ### 新增

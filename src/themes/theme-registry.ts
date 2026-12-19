@@ -24,12 +24,6 @@ import {
   type DocxThemeManifest
 } from "@tidaltolabs/markdown-docx/config";
 import type { DocxFontSource } from "@tidaltolabs/markdown-docx/engine";
-import {
-  readInstalledFontPackAsset,
-  resolveFontPackFaces,
-  type InstalledFontPack,
-  type InstalledFontPackFace
-} from "@tidaltolabs/markdown-font-pack";
 import { BUILTIN_THEME_IDS } from "@tidaltolabs/markdown-themes";
 
 export { BUILTIN_THEME_IDS };
@@ -37,7 +31,6 @@ export type ThemeManifest = DocxThemeManifest;
 export type { PublicApiAssetPrefix, ThemeCssAssetMode };
 
 const require = createRequire(import.meta.url);
-const SHARED_THEME_ASSET_ID = "_shared";
 const SHARED_FONT_CSS_PATH = "official-fonts/fonts.css";
 
 /** 公开静态资源端点允许暴露的文件扩展名白名单（防止 theme.json / CSS 等非资产文件被读取） */
@@ -114,11 +107,6 @@ export interface ThemeRegistryOptions {
   fontPackRoot?: string | undefined;
   defaultThemeId?: string | undefined;
   onWarning?: ((message: string) => void) | undefined;
-}
-
-interface MatchedFontPackFace {
-  pack: InstalledFontPack;
-  face: InstalledFontPackFace;
 }
 
 const ENGINE_CODE_FONT_FACES: readonly DocxFontFace[] = [
@@ -220,6 +208,7 @@ export class ThemeRegistry {
       sharedAssetsRoot,
       extraCodeFontFaces: ENGINE_CODE_FONT_FACES,
       sharedPolishCss: SHARED_COVER_POLISH_CSS,
+      allowedAssetExtensions: ALLOWED_ASSET_EXTENSIONS,
       onWarning: options.onWarning
     });
   }
@@ -282,86 +271,16 @@ export class ThemeRegistry {
     }
   }
 
-  /** 读取主题 manifest 声明（或已挂载受校验字体包）的嵌入式 DOCX 字体资源 */
+  /** 读取主题 manifest 声明（或已挂载受校验字体包）的嵌入式 DOCX 字体资源（委托 `markdown-document/node` 单一实现） */
   async getDocxFonts(themeId?: string): Promise<DocxFontSource[]> {
-    const rec = await this.getThemeRecord(themeId);
-    const declaredFaces = rec.manifest.docxFonts?.faces ?? [];
-    const candidateFaces = [...declaredFaces, ...ENGINE_CODE_FONT_FACES];
-    const packs = await this.inner.getInstalledFontPacks();
-    const matches = new Map<DocxFontFace, MatchedFontPackFace>();
-
-    if (packs.length > 0 && candidateFaces.length > 0) {
-      const requests = candidateFaces.map((face) => ({
-        family: face.family,
-        aliases: face.aliases,
-        weight: face.weight ?? 400,
-        style: face.style ?? "normal"
-      }));
-      const resolution = resolveFontPackFaces(requests, packs);
-      for (const hit of resolution.resolved) {
-        const idx = requests.findIndex(
-          (req) =>
-            req.family === hit.request.family &&
-            req.weight === hit.request.weight &&
-            req.style === hit.request.style &&
-            req.aliases === hit.request.aliases
-        );
-        const sourceFace = idx >= 0 ? candidateFaces[idx] : undefined;
-        if (sourceFace && !matches.has(sourceFace)) {
-          matches.set(sourceFace, { pack: hit.pack, face: hit.face });
-        }
-      }
+    const id = (themeId ?? "").trim() || this.defaultThemeId;
+    try {
+      return await this.inner.readThemeFontAssets(id, {
+        maxTotalBytes: MAXIMUM_DOCX_FONT_TOTAL_SOURCE_BYTES
+      });
+    } catch (err) {
+      this.mapError(err, id);
     }
-
-    const activeFaces = candidateFaces.filter(
-      (face) => declaredFaces.includes(face) || matches.has(face)
-    );
-    if (activeFaces.length === 0) {
-      return [];
-    }
-
-    const SHARED_SCHEME = "theme-shared:";
-    const fonts = await Promise.all(
-      activeFaces.map(async (face): Promise<DocxFontSource> => {
-        const matched = matches.get(face);
-        if (matched) {
-          try {
-            const bytes = await readInstalledFontPackAsset(matched.face.docx);
-            return {
-              ...face,
-              aliases: [...new Set([...face.aliases, ...matched.face.targets])],
-              source: `font-pack:${matched.pack.id}/${matched.pack.version}/${matched.face.id}/docx`,
-              license: matched.pack.license,
-              content: bytes
-            };
-          } catch {
-            throw new ThemeAssetNotFoundError(
-              `字体包 DOCX 资产缺失或校验失败：${matched.pack.id}@${matched.pack.version}/${matched.face.id}`
-            );
-          }
-        }
-        const isShared = face.source.startsWith(SHARED_SCHEME);
-        if (isShared && rec.source !== "bundled") {
-          throw new ThemeAssetForbiddenError("本地主题禁止引用内置共享字体资产");
-        }
-        const asset = await this.readAsset(
-          isShared ? SHARED_THEME_ASSET_ID : rec.manifest.id,
-          isShared ? face.source.slice(SHARED_SCHEME.length) : face.source
-        );
-        if (!asset || !asset.contentType.startsWith("font/")) {
-          throw new ThemeAssetNotFoundError(`DOCX 字体资源无效或缺失：${face.source}`);
-        }
-        return {
-          ...face,
-          content: new Uint8Array(asset.content)
-        };
-      })
-    );
-    const totalBytes = fonts.reduce((sum, f) => sum + f.content.byteLength, 0);
-    if (totalBytes > MAXIMUM_DOCX_FONT_TOTAL_SOURCE_BYTES) {
-      throw new ThemeAssetForbiddenError("DOCX 嵌入式字体资源总大小超出限制");
-    }
-    return fonts;
   }
 
   /** 读取受校验字体包的 Web WOFF2 资源（供回环渲染页面或公开 API 使用） */
@@ -394,10 +313,8 @@ export class ThemeRegistry {
     assetPath: string
   ): Promise<{ contentType: string; content: Buffer } | undefined> {
     const ext = extname(assetPath).toLowerCase();
-    if (!assetPath || !ext || !ALLOWED_ASSET_EXTENSIONS.has(ext)) {
-      if (assetPath.includes("..") || assetPath.includes("\0") || !ALLOWED_ASSET_EXTENSIONS.has(ext)) {
-        throw new ThemeAssetForbiddenError("不支持的主题资源类型或路径不安全");
-      }
+    if (!assetPath || !ext || !ALLOWED_ASSET_EXTENSIONS.has(ext) || assetPath.includes("..") || assetPath.includes("\0")) {
+      throw new ThemeAssetForbiddenError("不支持的主题资源类型或路径不安全");
     }
     try {
       const asset = await this.inner.readThemeStaticAsset(themeId, assetPath);

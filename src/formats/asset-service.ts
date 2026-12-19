@@ -1,6 +1,6 @@
 /**
  * 独立图表资产渲染与零浏览器校验服务（AssetService）：
- * - 消费 `@tidaltolabs/markdown-mermaid@0.8.0` 与 `@tidaltolabs/markdown-echarts@0.8.0` 底层基元；
+ * - 消费 `@tidaltolabs/markdown-mermaid@0.8.1` 与 `@tidaltolabs/markdown-echarts@0.8.1` 底层基元；
  * - 提供同步高清超分图直出（PNG / WebP / JPEG / SVG）与零浏览器静态校验；
  * - 实现“环境变量全局默认 -> 场景预设 -> 请求覆盖”三级参数归一化与防 OOM 像素/体积硬上限。
  */
@@ -23,10 +23,18 @@ import {
   resolveMermaidLayout,
   validateMermaidSource,
   type MermaidDiagramType,
-  type MermaidFitMode,
   type MermaidLayout,
   type MermaidPresetMetadata
 } from "@tidaltolabs/markdown-mermaid";
+import {
+  ASSET_OUTPUT_FORMATS,
+  ASSET_PRESET_IDS,
+  ASSET_RENDER_PRESETS,
+  MERMAID_FIT_MODES,
+  MERMAID_LAYOUT_MODES,
+  type AssetPresetId,
+  type AssetPresetSpec
+} from "../contracts/index.js";
 import type { AssetOutputFormat, ServiceConfig } from "../config.js";
 import type {
   BrowserAssetRenderResult,
@@ -41,79 +49,15 @@ import {
   RenderTimeoutError
 } from "./render-service.js";
 
+export { ASSET_RENDER_PRESETS, type AssetPresetId, type AssetPresetSpec };
+
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 const UNSAFE_COLOR_PATTERN = /[<>"';()\\]/u;
 
-export type AssetPresetId = "im-card" | "hd" | "slide-16x9" | "print-300dpi" | "uhd-4k";
-
-export interface AssetPresetSpec {
-  id: AssetPresetId;
-  label: string;
-  description: string;
-  width?: number;
-  height?: number;
-  outputWidth?: number;
-  outputHeight?: number;
-  scale: number;
-  padding: number;
-  mermaidFit?: MermaidFitMode;
-}
-
-export const ASSET_RENDER_PRESETS: Record<AssetPresetId, AssetPresetSpec> = {
-  "im-card": {
-    id: "im-card",
-    label: "IM 卡片高清图",
-    description: "适配飞书/钉钉/企业微信图文卡片的 2x 超分宽度图",
-    width: 960,
-    scale: 2,
-    padding: 16,
-    mermaidFit: "width"
-  },
-  hd: {
-    id: "hd",
-    label: "1080p 高清图",
-    description: "适合网页报告与日常插图的 1920px 档 2x 输出",
-    width: 960,
-    height: 540,
-    scale: 2,
-    padding: 16,
-    mermaidFit: "contain"
-  },
-  "slide-16x9": {
-    id: "slide-16x9",
-    label: "PPT 16:9 宽屏大图",
-    description: "等比居中适配幻灯片 1920x1080 画布的 2x 超分图",
-    width: 1280,
-    height: 720,
-    scale: 2,
-    padding: 24,
-    mermaidFit: "contain"
-  },
-  "print-300dpi": {
-    id: "print-300dpi",
-    label: "印刷级 3x 超分图",
-    description: "面向出版印刷与 Word/PDF 嵌入的高密度 3x 超分图",
-    width: 1200,
-    scale: 3,
-    padding: 20,
-    mermaidFit: "intrinsic"
-  },
-  "uhd-4k": {
-    id: "uhd-4k",
-    label: "4K 超清大图",
-    description: "3840x2160 4K 分辨率物理输出",
-    width: 1280,
-    height: 720,
-    scale: 3,
-    padding: 24,
-    mermaidFit: "contain"
-  }
-};
-
-const assetFormatSchema = z.enum(["png", "webp", "jpeg", "svg"]);
-const assetPresetSchema = z.enum(["im-card", "hd", "slide-16x9", "print-300dpi", "uhd-4k"]);
-const mermaidLayoutInputSchema = z.enum(["auto", "elk", "dagre"]);
-const mermaidFitSchema = z.enum(["intrinsic", "width", "contain"]);
+const assetFormatSchema = z.enum(ASSET_OUTPUT_FORMATS);
+const assetPresetSchema = z.enum(ASSET_PRESET_IDS);
+const mermaidLayoutInputSchema = z.enum(MERMAID_LAYOUT_MODES);
+const mermaidFitSchema = z.enum(MERMAID_FIT_MODES);
 
 const commonAssetSpecShape = {
   format: assetFormatSchema.optional(),
@@ -377,7 +321,7 @@ export class AssetService {
   getCapabilities(): AssetCapabilitiesSnapshot {
     const { config } = this.deps;
     return {
-      formats: ["png", "webp", "jpeg", "svg"],
+      formats: ASSET_OUTPUT_FORMATS,
       presets: Object.values(ASSET_RENDER_PRESETS),
       defaults: {
         format: config.defaultAssetFormat,

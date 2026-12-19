@@ -154,6 +154,8 @@ export interface MorphdocClient {
   listThemes(opts?: RequestOptions): Promise<ThemeSummaryDto[]>;
   getTheme(themeId: string, opts?: RequestOptions): Promise<ThemeSummaryDto>;
   getThemeCss(themeId: string, assetPrefix?: "/api" | "/api/v1", opts?: RequestOptions): Promise<string>;
+  getThemeAsset(themeId: string, assetPath: string, opts?: RequestOptions): Promise<BinaryArtifactResponse>;
+  getFontPackWebAsset(packId: string, packVersion: string, faceId: string, opts?: RequestOptions): Promise<BinaryArtifactResponse>;
   renderDocument(body: RenderDocumentRequestDto, opts?: RequestOptions): Promise<Record<string, unknown>>;
   validateMermaid(body: MermaidValidateRequestDto, opts?: RequestOptions): Promise<MermaidValidationResponseDto>;
   validateECharts(body: EChartsValidateRequestDto, opts?: RequestOptions): Promise<EChartsValidationResponseDto>;
@@ -197,9 +199,11 @@ export function createMorphdocClient(options: MorphdocClientOptions): MorphdocCl
     method: string,
     path: string,
     body: unknown,
-    opts?: RequestOptions
+    opts?: RequestOptions,
+    inheritDefaultTimeout = true
   ): Promise<{ response: Response; cleanup: () => void }> {
-    const { signal, cleanup } = buildEffectiveSignal(opts?.signal, opts?.timeoutMs ?? options.timeoutMs);
+    const effectiveTimeout = inheritDefaultTimeout ? (opts?.timeoutMs ?? options.timeoutMs) : opts?.timeoutMs;
+    const { signal, cleanup } = buildEffectiveSignal(opts?.signal, effectiveTimeout);
     try {
       const hasJsonBody = body !== undefined;
       const init: RequestInit = {
@@ -270,11 +274,13 @@ export function createMorphdocClient(options: MorphdocClientOptions): MorphdocCl
     if (opts?.lastEventId !== undefined) {
       extraHeaders["last-event-id"] = String(opts.lastEventId);
     }
+    // SSE 长连接默认不继承全局 HTTP timeoutMs，仅在调用方显式指定 opts.timeoutMs 时启用超时
     const { response, cleanup } = await openFetch(
       "GET",
       MORPHDOC_ENDPOINTS.jobEvents(jobId),
       undefined,
-      { ...opts, headers: extraHeaders }
+      { ...opts, headers: extraHeaders },
+      false
     );
     if (!response.body) {
       cleanup();
@@ -283,12 +289,23 @@ export function createMorphdocClient(options: MorphdocClientOptions): MorphdocCl
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    let pendingCr = false;
+    function appendNormalized(rawText: string, flushTrailingCr = false): void {
+      if (!rawText && !flushTrailingCr) return;
+      let combined = pendingCr ? `\r${rawText}` : rawText;
+      pendingCr = false;
+      if (!flushTrailingCr && combined.endsWith("\r")) {
+        // 暂留 Chunk 末尾孤立 `\r`，避免反向代理把 `\r\n\r\n` 切开后漏识别跨 Chunk 帧分隔符
+        pendingCr = true;
+        combined = combined.slice(0, -1);
+      }
+      buffer += combined.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
+    }
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        // 统一将 CRLF 归一化为 LF，兼容经反向代理转发的 `\r\n\r\n` SSE 分隔符
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/gu, "\n");
+        appendNormalized(decoder.decode(value, { stream: true }), false);
         let sepIndex = buffer.indexOf("\n\n");
         while (sepIndex >= 0) {
           const chunk = buffer.slice(0, sepIndex);
@@ -298,8 +315,16 @@ export function createMorphdocClient(options: MorphdocClientOptions): MorphdocCl
           if (event) yield event;
         }
       }
-      // 刷新末尾残余字节（兼容无尾空行的 EOF 帧）
-      buffer += decoder.decode().replace(/\r\n/gu, "\n");
+      // 刷新解码器残余字节与暂留孤立 `\r`（兼容多帧残留及无尾空行 EOF 帧）
+      appendNormalized(decoder.decode(), true);
+      let sepIndex = buffer.indexOf("\n\n");
+      while (sepIndex >= 0) {
+        const chunk = buffer.slice(0, sepIndex);
+        buffer = buffer.slice(sepIndex + 2);
+        sepIndex = buffer.indexOf("\n\n");
+        const event = parseSseBlock(chunk);
+        if (event) yield event;
+      }
       const tail = buffer.trim();
       if (tail) {
         const event = parseSseBlock(tail);
@@ -330,6 +355,10 @@ export function createMorphdocClient(options: MorphdocClientOptions): MorphdocCl
         cleanup();
       }
     },
+    getThemeAsset: (themeId, assetPath, opts) =>
+      fetchBinary("GET", MORPHDOC_ENDPOINTS.themeAsset(themeId, assetPath), undefined, opts),
+    getFontPackWebAsset: (packId, packVersion, faceId, opts) =>
+      fetchBinary("GET", MORPHDOC_ENDPOINTS.fontPackWeb(packId, packVersion, faceId), undefined, opts),
     renderDocument: (body, opts) => fetchJson<Record<string, unknown>>("POST", MORPHDOC_ENDPOINTS.renderDocument, body, opts),
     validateMermaid: (body, opts) => fetchJson<MermaidValidationResponseDto>("POST", MORPHDOC_ENDPOINTS.validateMermaid, body, opts),
     validateECharts: (body, opts) => fetchJson<EChartsValidationResponseDto>("POST", MORPHDOC_ENDPOINTS.validateECharts, body, opts),

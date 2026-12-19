@@ -128,5 +128,14 @@ describe("themes/theme-registry 15套内置与本地扩展主题", () => {
     await expect(registry.readAsset("custom-aurora", "theme.css")).rejects.toBeInstanceOf(
       ThemeAssetForbiddenError
     );
+    // 拦截同目录符号链接将合法扩展名指向受禁清单文件（双重 realpath 校验）
+    await symlink(join(customDir, "theme.json"), join(customDir, "bg.png"));
+    await expect(registry.readAsset("custom-aurora", "bg.png")).rejects.toBeInstanceOf(
+      ThemeAssetForbiddenError
+    );
+    // 不存在的主题调用 getDocxFonts 应映射为 UnsupportedThemeError
+    await expect(registry.getDocxFonts("non-existent-theme")).rejects.toBeInstanceOf(
+      UnsupportedThemeError
+    );
   });
 });
