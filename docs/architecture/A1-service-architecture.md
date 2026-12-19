@@ -2,7 +2,7 @@
 title: A1 · morphdoc-server 架构规格与接口契约
 type: architecture
 status: active
-updated: 2026-12-10
+updated: 2026-12-19
 ---
 
 # A1 · morphdoc-server 架构规格与接口契约
@@ -49,7 +49,7 @@ flowchart TB
 | C01 | `/renderer/*` 仅响应 `127.0.0.1` / `::1` / `::ffff:127.0.0.1`，外部访问返回 `403` | `security-and-api.test.ts` |
 | C02 | Chromium 强制 `--host-resolver-rules` 断网、拦截全量非白名单 HTTP 与 WebSocket、严格 CSP | `ssrf-guard.test.ts` + E2E |
 | C03 | 完整兼容 `ExportConfig v4` 与快捷平铺参数，统一经 `normalizeExportConfig` 合并校验 | `config.test.ts` + E2E |
-| C04 | 内置 15 套 `@tidaltolabs/markdown-theme-*` 全加载；外挂 `LOCAL_THEMES_DIR` 需校验路径不越界 | `theme-registry.test.ts` |
+| C04 | 内置 15 套 `@tidaltolabs/markdown-themes` 主题全加载；外挂 `LOCAL_THEMES_DIR` 需校验路径不越界（支持文件名含 `..` 如 `logo..v2.png`，拦截路径段 `..`） | `theme-registry.test.ts` |
 | C05 | KaTeX 字体与样式打包至 `dist/renderer/katex/` 并经回环挂载，离线 100% 渲染 | `render-pdf-e2e.test.ts` |
 | C06 | 远程图片默认关闭；开启后严格按 `*` 或 URL 前缀（协议+host+port+路径边界）匹配并阻断私网 IP | `image-resolver.test.ts` |
 | C07 | SVG 上传与远程图片均执行脚本/外链标签清洗 | `image-resolver.test.ts` |
@@ -74,5 +74,5 @@ flowchart LR
     Stage -->|"format=png/webp/jpeg"| CdpOut["CDP Page.captureScreenshot<br/>(captureBeyondViewport + scale 超分)"]
 ```
 
-- **底层能力同源**：几何规划、安全校验、主题元数据与独立渲染原语下沉至 `@tidaltolabs/markdown-echarts@0.6.0` 与 `@tidaltolabs/markdown-mermaid@0.6.0`，服务端只负责参数归一化、安全边界校验与 CDP 栅格化交付。
+- **底层能力同源（当前基线 `0.8.1`）**：几何规划、安全校验、主题元数据与独立渲染原语下沉至 `@tidaltolabs/markdown-echarts@0.8.1` 与 `@tidaltolabs/markdown-mermaid@0.8.1`，服务端只负责参数归一化、安全边界校验与 CDP 栅格化交付；并对外提供零重依赖 `/contracts`（含只读白名单与 `ASSET_RENDER_PRESETS`）与 `/client` 子路径。
 - **零浏览器预检**：`/api/v1/validate/{mermaid,echarts}` 直接在 Node 侧调用同源校验器，不申请浏览器槽位。

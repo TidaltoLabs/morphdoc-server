@@ -112,6 +112,11 @@ describe("themes/theme-registry 15套内置与本地扩展主题", () => {
     const customBundle = await registry.resolveThemeBundle("custom-aurora");
     expect(customBundle.css).toContain("#0f172a");
 
+    // 合法的双点文件名不应被按路径段穿越校验误拦
+    await writeFile(join(customDir, "logo..v2.png"), "png-bytes", "utf-8");
+    const doubleDot = await registry.readAsset("custom-aurora", "logo..v2.png");
+    expect(doubleDot?.content.toString("utf-8")).toBe("png-bytes");
+
     await expect(registry.readAsset("custom-aurora", "../secret.png")).rejects.toBeInstanceOf(
       ThemeAssetForbiddenError
     );

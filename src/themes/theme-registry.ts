@@ -313,7 +313,13 @@ export class ThemeRegistry {
     assetPath: string
   ): Promise<{ contentType: string; content: Buffer } | undefined> {
     const ext = extname(assetPath).toLowerCase();
-    if (!assetPath || !ext || !ALLOWED_ASSET_EXTENSIONS.has(ext) || assetPath.includes("..") || assetPath.includes("\0")) {
+    if (
+      !assetPath ||
+      !ext ||
+      !ALLOWED_ASSET_EXTENSIONS.has(ext) ||
+      assetPath.split(/[\\/]/u).includes("..") ||
+      assetPath.includes("\0")
+    ) {
       throw new ThemeAssetForbiddenError("不支持的主题资源类型或路径不安全");
     }
     try {

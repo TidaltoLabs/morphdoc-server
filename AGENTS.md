@@ -19,14 +19,15 @@
 
 1. **不做持久化业务数据库与文档历史管理**：不建立用户表、权限体系、文档编辑历史或长期归档存储；异步任务状态与产物仅保留短生命周期 TTL（默认 15 分钟）。
 2. **不做多租户计费与控制台前端**：可视化编辑与预览控制台归 `MorphDoc`；本服务仅提供无头 HTTP/SSE 接口与健康探针。
-3. **首版不做 Webhook 回调与 Redis/S3 具体适配器**：仅先固化 `OutputFormatHandler`、`JobStore`、`ArtifactStore`、`JobEventBus` 标准扩展端口，留待 M05 迭代（DOCX 可选格式已在 M04 通过 `@tidaltolabs/markdown-docx` 接入，默认轻量镜像仍保持零外部二进制依赖并优雅降级）。
+3. **当前默认不内置 Webhook 回调与 Redis/S3 具体适配器**：仅固化 `OutputFormatHandler`、`JobStore`、`ArtifactStore`、`JobEventBus` 标准扩展端口，分布式适配器留待 `ROADMAP.md` `M08` 规划迭代（DOCX 可选格式已在 M04 通过 `@tidaltolabs/markdown-docx` 接入，默认轻量镜像仍保持零外部二进制依赖并优雅降级）。
 4. **不将无认证监听暴露于未说明的公网环境**：未配置 `API_KEY`/`API_KEYS` 时默认绑定 `127.0.0.1`；若显式监听非回环地址且未配 Key，启动日志必须输出显式安全警告。
 
 ## 4. 版本号规则（x.y.z）
 
-- `x`：仅在对公开 HTTP API 契约做破坏性不兼容变更时递增（`x=1` 表示首个对外稳定 1.0 契约版）。
-- `y`：与里程碑强绑定（`M01 → 0.1.z`、`M02 → 0.2.z`、`M03 → 0.3.z`、`M04 → 0.4.z`、`M05 → 0.5.z`）。
-- `z`：同里程碑内增量交付或修复递增，禁止跨里程碑偷涨 `y` 位；发版必须同步 `ROADMAP.md` 与 `CHANGELOG.md`。
+- **全生态锁步策略（自 `v0.6.0` 起生效）**：`morphdoc-server` 与 `TidaltoLabs/markdown-kit` 全 14 仓保持主次版本号严格同步对齐（当前封板基线 **`0.8.1`**）。
+- `x`：破坏性公开 HTTP API 契约变更时递增（`x=1` 表示首个对外稳定 1.0 契约版）。
+- `y`：与 `markdown-kit` 主次基线或里程碑演进对齐（如 `0.6.0`、`0.7.0`、`0.8.x`）。
+- `z`：同主次基线内增量交付或兼容性修复递增；发版必须同步 `ROADMAP.md` 与 `CHANGELOG.md`。
 
 ## 5. 验收门禁（可判真伪）
 

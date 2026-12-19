@@ -219,8 +219,8 @@ custom-themes/
 
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
-| `JOB_STORE_DRIVER` | `memory` | 异步任务状态存储驱动；当前零依赖内置 `memory`（M05 规划扩展 Redis 等分布式实现） |
-| `ARTIFACT_STORE_DRIVER` | `local-temp` | 渲染产物存储驱动；当前零依赖内置 `local-temp`（M05 规划扩展 S3/MinIO 对象存储） |
+| `JOB_STORE_DRIVER` | `memory` | 异步任务状态存储驱动；当前零依赖内置 `memory`（未来分布式扩展规划见 `ROADMAP.md` `M08`） |
+| `ARTIFACT_STORE_DRIVER` | `local-temp` | 渲染产物存储驱动；当前零依赖内置 `local-temp`（未来对象存储扩展规划见 `ROADMAP.md` `M08`） |
 | `JOB_TTL_MS` | `900000` | `5000 ~ 86400000` ms，任务记录与成品过期保留时长（也可由每次提交请求的 `ttlMs` 覆盖；到期后后台清扫或请求触发转 `expired` 返回 `410`） |
 | `JOB_MAX_RECORDS` | `200` | `10 ~ 10000`，`memory` 驱动最多保留的任务数；满容时自动淘汰最旧终态记录，若仍全为活跃/排队任务则返回 `429` |
 | `ARTIFACT_TEMP_DIR` | `<tmpdir>/morphdoc-server-artifacts` | `local-temp` 驱动临时产物存放根目录（容器场景可挂内存盘或独立卷） |
@@ -268,6 +268,6 @@ custom-themes/
 ## 文档导航
 
 - [开发规约](AGENTS.md)（`CLAUDE.md` 同源软链接）：能力边界、安全红线、版本号规则与门禁
-- [路线图](ROADMAP.md)：里程碑与版本号唯一权威（含未来扩展路线 M04/M05）
+- [路线图](ROADMAP.md)：里程碑与版本号唯一权威（含未来扩展路线 `M07`/`M08`）
 - [变更记录](CHANGELOG.md)：对外可感知变更
 - [架构规格](docs/architecture/A1-service-architecture.md) · [调研](docs/research/README.md) · [决策](docs/decisions/README.md) · [里程碑](docs/milestones/README.md) · [审查](docs/reviews/README.md)
