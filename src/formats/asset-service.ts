@@ -1,6 +1,6 @@
 /**
  * 独立图表资产渲染与零浏览器校验服务（AssetService）：
- * - 消费 `@tidaltolabs/markdown-mermaid@0.6.0` 与 `@tidaltolabs/markdown-echarts@0.6.0` 底层基元；
+ * - 消费 `@tidaltolabs/markdown-mermaid@0.8.0` 与 `@tidaltolabs/markdown-echarts@0.8.0` 底层基元；
  * - 提供同步高清超分图直出（PNG / WebP / JPEG / SVG）与零浏览器静态校验；
  * - 实现“环境变量全局默认 -> 场景预设 -> 请求覆盖”三级参数归一化与防 OOM 像素/体积硬上限。
  */

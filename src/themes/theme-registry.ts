@@ -1,22 +1,22 @@
 /**
- * 15 套内置主题与外挂本地主题注册中心：
- * - 默认加载 `@tidaltolabs/markdown-theme-*` 全部 15 套官方主题及 `@tidaltolabs/markdown-theme-assets` 共享字体；
- * - 支持通过 `LOCAL_THEMES_DIR` / `THEMES_LOCAL_DIR` 挂载外部自定义主题（按 `theme.json` 校验并允许安全读取其目录内字体/图标资源）；
- * - 统一复用 `@tidaltolabs/markdown-font-pack` 加载并实时校验 `FONT_PACK_ROOT` 下的受校验字体包（WOFF2 + TrueType / SHA-256）；
- * - 支持按回环（`/renderer/assets/...`）与公开 API（`/api/v1/...` 或 `/api/...`）双前缀生成 CSS 资源引用。
+ * 15 套内置主题与外挂本地主题注册中心（薄委托层）：
+ * - 核心加载、安全路径扫描、`font-pack` SHA-256 校验与 CSS 资源 URL 重写已内收至 `@tidaltolabs/markdown-document/node`；
+ * - 本层仅保留 `morphdoc-server` 专属错误码映射（`UnsupportedThemeError` 400）、默认主题 `"formal-feasibility"`、
+ *   共享字体目录定位与 `getDocxFonts()`（读取 DOCX 嵌入字体字节并执行总大小上限校验）。
  */
-import { existsSync } from "node:fs";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
-import {
-  dirname,
-  extname,
-  isAbsolute,
-  relative,
-  resolve,
-  sep
-} from "node:path";
+import { dirname, extname, resolve } from "node:path";
 import type { ThemePageDefaults } from "@tidaltolabs/markdown-document/config";
+import {
+  DocumentThemeAssetForbiddenError,
+  DocumentThemeAssetNotFoundError,
+  UnsupportedDocumentThemeError,
+  createDocumentThemeRegistry,
+  type DocumentThemeRecord,
+  type DocumentThemeRegistry,
+  type PublicApiAssetPrefix,
+  type ThemeCssAssetMode
+} from "@tidaltolabs/markdown-document/node";
 import {
   MAXIMUM_DOCX_FONT_TOTAL_SOURCE_BYTES,
   docxThemeManifestSchema,
@@ -25,60 +25,33 @@ import {
 } from "@tidaltolabs/markdown-docx/config";
 import type { DocxFontSource } from "@tidaltolabs/markdown-docx/engine";
 import {
-  discoverFontPacks,
-  findInstalledFontPackFace,
   readInstalledFontPackAsset,
   resolveFontPackFaces,
   type InstalledFontPack,
   type InstalledFontPackFace
 } from "@tidaltolabs/markdown-font-pack";
-import { resolveThemeLayers } from "@tidaltolabs/markdown-themes-engine";
-import { readThemeCss } from "@tidaltolabs/markdown-themes-engine/node";
+import { BUILTIN_THEME_IDS } from "@tidaltolabs/markdown-themes";
 
+export { BUILTIN_THEME_IDS };
 export type ThemeManifest = DocxThemeManifest;
+export type { PublicApiAssetPrefix, ThemeCssAssetMode };
 
 const require = createRequire(import.meta.url);
-
-export const BUILTIN_THEME_IDS = [
-  "enterprise-red-simple",
-  "formal-feasibility",
-  "formal-regulation",
-  "formal-report",
-  "gov-red-letter",
-  "gov-red-standard",
-  "red-briefing",
-  "slate",
-  "tender-blind",
-  "tender-business-blue",
-  "tender-classic",
-  "typora-github",
-  "typora-like",
-  "typora-pixyll",
-  "typora-whitey"
-] as const;
-
-const EXTERNAL_THEME_PACKAGE_NAMES: Partial<
-  Record<(typeof BUILTIN_THEME_IDS)[number], string>
-> = {
-  "typora-github": "github",
-  "typora-pixyll": "pixyll",
-  "typora-whitey": "whitey"
-};
-
-const ASSET_CONTENT_TYPES: Record<string, string> = {
-  ".gif": "image/gif",
-  ".jpeg": "image/jpeg",
-  ".jpg": "image/jpeg",
-  ".png": "image/png",
-  ".svg": "image/svg+xml",
-  ".ttf": "font/ttf",
-  ".webp": "image/webp",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2"
-};
-
 const SHARED_THEME_ASSET_ID = "_shared";
 const SHARED_FONT_CSS_PATH = "official-fonts/fonts.css";
+
+/** 公开静态资源端点允许暴露的文件扩展名白名单（防止 theme.json / CSS 等非资产文件被读取） */
+const ALLOWED_ASSET_EXTENSIONS = new Set([
+  ".gif",
+  ".jpeg",
+  ".jpg",
+  ".png",
+  ".svg",
+  ".ttf",
+  ".webp",
+  ".woff",
+  ".woff2"
+]);
 
 export class UnsupportedThemeError extends Error {
   readonly statusCode = 400;
@@ -128,9 +101,6 @@ export interface ResolvedThemeBundle {
   summary: ThemeSummary;
   css: string;
 }
-
-export type ThemeCssAssetMode = "loopback" | "public";
-export type PublicApiAssetPrefix = "/api/v1" | "/api";
 
 export interface ResolveThemeBundleOptions {
   /** 资源链接模式：loopback（默认，内置渲染页面 `/renderer/assets/...`）或 public（对外 HTTP API） */
@@ -194,48 +164,6 @@ const ENGINE_CODE_FONT_FACES: readonly DocxFontFace[] = [
   }
 ];
 
-function createFontPackCss(
-  matches: ReadonlyMap<DocxFontFace, MatchedFontPackFace>,
-  buildFontPackUrl: (matched: MatchedFontPackFace) => string
-): string {
-  if (matches.size === 0) {
-    return "";
-  }
-  const fingerprints = new Set<string>();
-  const rules: string[] = [];
-  const emitted = new Set<string>();
-  for (const [req, matched] of matches) {
-    fingerprints.add(`${matched.pack.id}@${matched.pack.version}`);
-    for (const target of matched.face.targets) {
-      const key = `${target.toLocaleLowerCase("en-US")}:${req.weight}:${req.style}`;
-      if (emitted.has(key)) continue;
-      emitted.add(key);
-      const url = buildFontPackUrl(matched);
-      rules.push(
-        [
-          "@font-face {",
-          `  font-family: "${target}";`,
-          `  src: url("${url}") format("woff2");`,
-          `  font-weight: ${req.weight};`,
-          `  font-style: ${req.style};`,
-          "  font-display: block;",
-          "}"
-        ].join("\n")
-      );
-    }
-  }
-  if (rules.length === 0) return "";
-  return [`/* morphdoc-font-packs: ${[...fingerprints].join(", ")} */`, ...rules].join("\n");
-}
-
-const DEFAULT_COVER_THEME_IDS = new Set([
-  "formal-feasibility",
-  "formal-report",
-  "tender-blind",
-  "tender-business-blue",
-  "tender-classic"
-]);
-
 const SHARED_COVER_POLISH_CSS = `
 #write .doc-cover-project-report {
   display: flex;
@@ -259,299 +187,74 @@ const SHARED_COVER_POLISH_CSS = `
 }
 `;
 
-function isInsideDirectory(directory: string, target: string): boolean {
-  const rel = relative(directory, target);
-  return (
-    rel === "" ||
-    (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel))
-  );
-}
-
-async function resolveSafeFile(
-  directory: string,
-  relativePath: string
-): Promise<string> {
-  if (
-    !relativePath ||
-    isAbsolute(relativePath) ||
-    relativePath.includes("\0") ||
-    relativePath.split(/[\\/]/).includes("..")
-  ) {
-    throw new ThemeAssetForbiddenError("主题资源路径不安全");
-  }
-  const realDir = await realpath(directory);
-  const candidate = resolve(realDir, relativePath);
-  if (!isInsideDirectory(realDir, candidate)) {
-    throw new ThemeAssetForbiddenError("主题资源路径越界");
-  }
-  let realCandidate: string;
-  try {
-    realCandidate = await realpath(candidate);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") {
-      throw new ThemeAssetNotFoundError("主题资源不存在");
-    }
-    throw error;
-  }
-  if (!isInsideDirectory(realDir, realCandidate)) {
-    throw new ThemeAssetForbiddenError("主题资源符号链接越界");
-  }
-  const fileStat = await stat(realCandidate);
-  if (!fileStat.isFile()) {
-    throw new ThemeAssetNotFoundError("主题资源不是有效文件");
-  }
-  return realCandidate;
-}
-
-function encodeAssetPath(path: string): string {
-  return path
-    .split("/")
-    .map((segment) => encodeURIComponent(segment))
-    .join("/");
-}
-
-function createUrlBuilders(options: ResolveThemeBundleOptions = {}) {
-  const mode = options.assetMode ?? "loopback";
-  if (mode === "public") {
-    const prefix: PublicApiAssetPrefix = options.apiPrefix === "/api" ? "/api" : "/api/v1";
-    return {
-      cacheKeyPrefix: `public:${prefix}`,
-      assetUrl: (themeId: string, assetPath: string) =>
-        `${prefix}/themes/${encodeURIComponent(themeId)}/assets/${encodeAssetPath(assetPath)}`,
-      fontPackUrl: (matched: MatchedFontPackFace) =>
-        `${prefix}/font-packs/${encodeURIComponent(matched.pack.id)}` +
-        `/${encodeURIComponent(matched.pack.version)}` +
-        `/${encodeURIComponent(matched.face.id)}/web?v=${encodeURIComponent(matched.face.web.sha256)}`
-    };
-  }
-  return {
-    cacheKeyPrefix: "loopback",
-    assetUrl: (themeId: string, assetPath: string) =>
-      themeId === SHARED_THEME_ASSET_ID
-        ? `/renderer/assets/shared/${encodeAssetPath(assetPath)}`
-        : `/renderer/assets/themes/${encodeURIComponent(themeId)}/${encodeAssetPath(assetPath)}`,
-    fontPackUrl: (matched: MatchedFontPackFace) =>
-      `/renderer/assets/font-packs/${encodeURIComponent(matched.pack.id)}` +
-      `/${encodeURIComponent(matched.pack.version)}` +
-      `/${encodeURIComponent(matched.face.id)}/web?v=${encodeURIComponent(matched.face.web.sha256)}`
-  };
-}
-
-async function readThemeRecord(
-  directory: string,
-  id: string,
-  source: "bundled" | "local"
-): Promise<ThemeRecord> {
-  const manifestPath = await resolveSafeFile(directory, "theme.json");
-  const raw = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
-  if (source === "local" && raw.bundled === undefined) {
-    raw.bundled = false;
-  }
-  const manifest = docxThemeManifestSchema.parse(raw);
-  if (manifest.id !== id) {
-    throw new Error("主题目录名必须与主题 ID 一致");
-  }
-  await Promise.all(
-    [manifest.base, manifest.entry, manifest.print]
-      .filter((file): file is string => Boolean(file))
-      .map((file) => resolveSafeFile(directory, file))
-  );
+function toThemeRecord(rec: DocumentThemeRecord): ThemeRecord {
+  const manifest = docxThemeManifestSchema.parse(rec.manifest);
   return {
     manifest,
-    directory,
-    source,
-    defaultCover: DEFAULT_COVER_THEME_IDS.has(manifest.id)
+    directory: rec.directory,
+    source: rec.source,
+    defaultCover: rec.defaultCover
   };
 }
 
-function toSummary(rec: ThemeRecord): ThemeSummary {
-  return {
-    id: rec.manifest.id,
-    name: rec.manifest.name,
-    version: rec.manifest.version,
-    description: rec.manifest.description,
-    category: rec.manifest.category,
-    compatibleProfiles: [...rec.manifest.compatibleProfiles],
-    ...(rec.manifest.pageDefaults ? { pageDefaults: rec.manifest.pageDefaults } : {}),
-    defaultCover: rec.defaultCover,
-    bundled: rec.manifest.bundled,
-    source: rec.source
-  };
-}
-
+/**
+ * 封装 `@tidaltolabs/markdown-document/node` `DocumentThemeRegistry` 并补充 DOCX 字体提取能力。
+ */
 export class ThemeRegistry {
   private readonly defaultThemeId: string;
-  private readonly localThemesDir?: string | undefined;
-  private readonly fontPackRoot?: string | undefined;
+  private readonly inner: DocumentThemeRegistry;
   private readonly onWarning?: ((message: string) => void) | undefined;
-  private readonly sharedRoot: string;
-  private recordsPromise?: Promise<ThemeRecord[]> | undefined;
-  private fontPacksPromise?: Promise<InstalledFontPack[]> | undefined;
-  private readonly sharedFontCssCache = new Map<string, Promise<string>>();
-  private readonly cssCache = new Map<string, string>();
 
   constructor(options: ThemeRegistryOptions = {}) {
     this.defaultThemeId = options.defaultThemeId ?? "formal-feasibility";
-    this.localThemesDir = options.localThemesDir;
-    this.fontPackRoot = options.fontPackRoot;
     this.onWarning = options.onWarning;
     const sharedCss = require.resolve(
       `@tidaltolabs/markdown-theme-assets/${SHARED_FONT_CSS_PATH}`
     );
-    this.sharedRoot = resolve(dirname(sharedCss), "..");
+    const sharedAssetsRoot = resolve(dirname(sharedCss), "..");
+    this.inner = createDocumentThemeRegistry({
+      defaultThemeId: this.defaultThemeId,
+      localThemesDir: options.localThemesDir,
+      allowLocalOverride: false,
+      fontPackRoot: options.fontPackRoot,
+      sharedAssetsRoot,
+      extraCodeFontFaces: ENGINE_CODE_FONT_FACES,
+      sharedPolishCss: SHARED_COVER_POLISH_CSS,
+      onWarning: options.onWarning
+    });
   }
 
-  private async ensureFontPacks(): Promise<InstalledFontPack[]> {
-    if (!this.fontPackRoot) {
-      return [];
+  private mapError(err: unknown, themeId?: string): never {
+    if (err instanceof UnsupportedDocumentThemeError) {
+      throw new UnsupportedThemeError(themeId ?? err.message);
     }
-    if (!this.fontPacksPromise) {
-      this.fontPacksPromise = (async () => {
-        const result = await discoverFontPacks({
-          roots: [this.fontPackRoot!]
-        });
-        for (const diag of result.diagnostics) {
-          if (diag.severity === "error" || diag.severity === "warning") {
-            const target = diag.packId
-              ? `${diag.packId}${diag.packVersion ? `@${diag.packVersion}` : ""}`
-              : diag.root ?? "font-pack";
-            this.onWarning?.(`已忽略字体包 ${target}（${diag.code}）：${diag.message}`);
-          }
-        }
-        return result.packs;
-      })().catch((error) => {
-        this.fontPacksPromise = undefined;
-        throw error;
-      });
+    if (err instanceof DocumentThemeAssetForbiddenError) {
+      throw new ThemeAssetForbiddenError(err.message);
     }
-    return this.fontPacksPromise;
-  }
-
-  private async matchFontPackFaces(
-    faces: readonly DocxFontFace[]
-  ): Promise<Map<DocxFontFace, MatchedFontPackFace>> {
-    const matched = new Map<DocxFontFace, MatchedFontPackFace>();
-    if (faces.length === 0 || !this.fontPackRoot) {
-      return matched;
+    if (err instanceof DocumentThemeAssetNotFoundError) {
+      throw new ThemeAssetNotFoundError(err.message);
     }
-    const packs = await this.ensureFontPacks();
-    if (packs.length === 0) {
-      return matched;
-    }
-    const resolution = resolveFontPackFaces(
-      faces.map((face) => ({
-        family: face.family,
-        aliases: face.aliases,
-        weight: face.weight,
-        style: face.style
-      })),
-      packs
-    );
-    // resolveFontPackFaces 会根据 request 对象构建匹配；按索引或字段回填映射到原始 DocxFontFace
-    for (const hit of resolution.resolved) {
-      const sourceFace = faces.find(
-        (candidate) =>
-          !matched.has(candidate) &&
-          candidate.family === hit.request.family &&
-          candidate.weight === hit.request.weight &&
-          candidate.style === hit.request.style
-      );
-      if (sourceFace) {
-        matched.set(sourceFace, { pack: hit.pack, face: hit.face });
-      }
-    }
-    return matched;
-  }
-
-  private async loadAllRecords(): Promise<ThemeRecord[]> {
-    const bundled = await Promise.all(
-      BUILTIN_THEME_IDS.map((id) => {
-        const pkgName = EXTERNAL_THEME_PACKAGE_NAMES[id] ?? id;
-        const dir = dirname(
-          require.resolve(`@tidaltolabs/markdown-theme-${pkgName}/theme.json`)
-        );
-        return readThemeRecord(dir, id, "bundled");
-      })
-    );
-
-    const local: ThemeRecord[] = [];
-    if (this.localThemesDir && existsSync(this.localThemesDir)) {
-      const entries = await readdir(this.localThemesDir, { withFileTypes: true });
-      const bundledIds = new Set(bundled.map((r) => r.manifest.id));
-      for (const entry of entries) {
-        if (!entry.isDirectory() || entry.name.startsWith("_")) continue;
-        const dir = resolve(this.localThemesDir, entry.name);
-        try {
-          const rec = await readThemeRecord(dir, entry.name, "local");
-          if (bundledIds.has(rec.manifest.id)) {
-            this.onWarning?.(`已忽略与内置主题冲突的本地主题：${rec.manifest.id}`);
-            continue;
-          }
-          local.push(rec);
-        } catch (err) {
-          this.onWarning?.(
-            `已忽略无效本地主题 ${entry.name}：${err instanceof Error ? err.message : String(err)}`
-          );
-        }
-      }
-    }
-
-    return [...bundled, ...local];
-  }
-
-  private async ensureRecords(): Promise<ThemeRecord[]> {
-    if (!this.recordsPromise) {
-      this.recordsPromise = this.loadAllRecords().catch((err) => {
-        this.recordsPromise = undefined;
-        throw err;
-      });
-    }
-    return this.recordsPromise;
-  }
-
-  private async loadSharedFontCss(
-    cacheKeyPrefix: string,
-    assetUrl: (themeId: string, assetPath: string) => string
-  ): Promise<string> {
-    let pending = this.sharedFontCssCache.get(cacheKeyPrefix);
-    if (!pending) {
-      pending = resolveThemeLayers({
-        manifest: {
-          manifestVersion: 1,
-          id: SHARED_THEME_ASSET_ID,
-          entry: SHARED_FONT_CSS_PATH
-        },
-        readCss: (file) => readThemeCss(this.sharedRoot, file),
-        assetUrl
-      })
-        .then(([css]) => css ?? "")
-        .catch(() => "");
-      this.sharedFontCssCache.set(cacheKeyPrefix, pending);
-    }
-    return pending;
-  }
-
-  invalidate(): void {
-    this.recordsPromise = undefined;
-    this.fontPacksPromise = undefined;
-    this.sharedFontCssCache.clear();
-    this.cssCache.clear();
+    throw err;
   }
 
   async listThemes(): Promise<ThemeSummary[]> {
-    const records = await this.ensureRecords();
-    return records.map(toSummary);
+    return (await this.inner.listThemes()) as ThemeSummary[];
   }
 
   async getThemeSummary(themeId?: string): Promise<ThemeSummary> {
-    const id = (themeId ?? "").trim() || this.defaultThemeId;
-    const records = await this.ensureRecords();
-    const rec = records.find((item) => item.manifest.id === id);
-    if (!rec) {
-      throw new UnsupportedThemeError(id);
-    }
-    return toSummary(rec);
+    const rec = await this.getThemeRecord(themeId);
+    return {
+      id: rec.manifest.id,
+      name: rec.manifest.name,
+      version: rec.manifest.version,
+      description: rec.manifest.description,
+      category: rec.manifest.category,
+      compatibleProfiles: [...rec.manifest.compatibleProfiles],
+      ...(rec.manifest.pageDefaults ? { pageDefaults: rec.manifest.pageDefaults } : {}),
+      defaultCover: rec.defaultCover,
+      bundled: rec.manifest.bundled,
+      source: rec.source
+    };
   }
 
   async resolveThemeBundle(
@@ -559,56 +262,24 @@ export class ThemeRegistry {
     options: ResolveThemeBundleOptions = {}
   ): Promise<ResolvedThemeBundle> {
     const id = (themeId ?? "").trim() || this.defaultThemeId;
-    const records = await this.ensureRecords();
-    const rec = records.find((item) => item.manifest.id === id);
-    if (!rec) {
-      throw new UnsupportedThemeError(id);
+    try {
+      const bundle = await this.inner.resolveThemeBundle(id, options);
+      return {
+        summary: bundle.summary as ThemeSummary,
+        css: bundle.css
+      };
+    } catch (err) {
+      this.mapError(err, id);
     }
-
-    const builders = createUrlBuilders(options);
-    const cacheKey = `${builders.cacheKeyPrefix}:${id}`;
-    let combinedCss = this.cssCache.get(cacheKey);
-    if (!combinedCss) {
-      const declaredFaces = rec.manifest.docxFonts?.faces ?? [];
-      const [layers, fontPackMatches] = await Promise.all([
-        resolveThemeLayers({
-          manifest: rec.manifest,
-          sharedAssets: rec.source === "bundled",
-          readCss: (file) => readThemeCss(rec.directory, file),
-          assetUrl: builders.assetUrl
-        }),
-        this.matchFontPackFaces([...declaredFaces, ...ENGINE_CODE_FONT_FACES])
-      ]);
-      if (rec.source === "bundled") {
-        const sharedFontCss = await this.loadSharedFontCss(
-          builders.cacheKeyPrefix,
-          builders.assetUrl
-        );
-        if (sharedFontCss) {
-          layers.unshift(sharedFontCss);
-        }
-      }
-      const fontPackCss = createFontPackCss(fontPackMatches, builders.fontPackUrl);
-      combinedCss = [SHARED_COVER_POLISH_CSS, ...layers, fontPackCss]
-        .filter(Boolean)
-        .join("\n");
-      this.cssCache.set(cacheKey, combinedCss);
-    }
-
-    return {
-      summary: toSummary(rec),
-      css: combinedCss
-    };
   }
 
   async getThemeRecord(themeId?: string): Promise<ThemeRecord> {
     const id = (themeId ?? "").trim() || this.defaultThemeId;
-    const records = await this.ensureRecords();
-    const rec = records.find((item) => item.manifest.id === id);
-    if (!rec) {
-      throw new UnsupportedThemeError(id);
+    try {
+      return toThemeRecord(await this.inner.getTheme(id));
+    } catch (err) {
+      this.mapError(err, id);
     }
-    return rec;
   }
 
   /** 读取主题 manifest 声明（或已挂载受校验字体包）的嵌入式 DOCX 字体资源 */
@@ -616,13 +287,39 @@ export class ThemeRegistry {
     const rec = await this.getThemeRecord(themeId);
     const declaredFaces = rec.manifest.docxFonts?.faces ?? [];
     const candidateFaces = [...declaredFaces, ...ENGINE_CODE_FONT_FACES];
-    const matches = await this.matchFontPackFaces(candidateFaces);
+    const packs = await this.inner.getInstalledFontPacks();
+    const matches = new Map<DocxFontFace, MatchedFontPackFace>();
+
+    if (packs.length > 0 && candidateFaces.length > 0) {
+      const requests = candidateFaces.map((face) => ({
+        family: face.family,
+        aliases: face.aliases,
+        weight: face.weight ?? 400,
+        style: face.style ?? "normal"
+      }));
+      const resolution = resolveFontPackFaces(requests, packs);
+      for (const hit of resolution.resolved) {
+        const idx = requests.findIndex(
+          (req) =>
+            req.family === hit.request.family &&
+            req.weight === hit.request.weight &&
+            req.style === hit.request.style &&
+            req.aliases === hit.request.aliases
+        );
+        const sourceFace = idx >= 0 ? candidateFaces[idx] : undefined;
+        if (sourceFace && !matches.has(sourceFace)) {
+          matches.set(sourceFace, { pack: hit.pack, face: hit.face });
+        }
+      }
+    }
+
     const activeFaces = candidateFaces.filter(
       (face) => declaredFaces.includes(face) || matches.has(face)
     );
     if (activeFaces.length === 0) {
       return [];
     }
+
     const SHARED_SCHEME = "theme-shared:";
     const fonts = await Promise.all(
       activeFaces.map(async (face): Promise<DocxFontSource> => {
@@ -673,24 +370,19 @@ export class ThemeRegistry {
     packVersion: string,
     faceId: string
   ): Promise<{ contentType: string; content: Buffer; sha256: string } | undefined> {
-    if (!this.fontPackRoot) {
-      return undefined;
-    }
-    const packs = await this.ensureFontPacks();
-    const hit = findInstalledFontPackFace(packs, packId, packVersion, faceId);
-    if (!hit) {
-      return undefined;
-    }
     try {
-      const bytes = await readInstalledFontPackAsset(hit.face.web);
+      const asset = await this.inner.readFontPackWebAsset(packId, packVersion, faceId);
       return {
-        contentType: "font/woff2",
-        content: Buffer.from(bytes),
-        sha256: hit.face.web.sha256
+        contentType: asset.contentType || "font/woff2",
+        content: Buffer.from(asset.content),
+        sha256: asset.sha256
       };
-    } catch (error) {
+    } catch (err) {
+      if (err instanceof DocumentThemeAssetNotFoundError) {
+        return undefined;
+      }
       this.onWarning?.(
-        `读取字体包资产失败 ${packId}@${packVersion}/${faceId}：${error instanceof Error ? error.message : String(error)}`
+        `读取字体包资产失败 ${packId}@${packVersion}/${faceId}：${err instanceof Error ? err.message : String(err)}`
       );
       return undefined;
     }
@@ -701,31 +393,29 @@ export class ThemeRegistry {
     themeId: string,
     assetPath: string
   ): Promise<{ contentType: string; content: Buffer } | undefined> {
-    if (
-      !assetPath ||
-      isAbsolute(assetPath) ||
-      assetPath.includes("\0") ||
-      assetPath.split(/[\\/]/).includes("..")
-    ) {
-      throw new ThemeAssetForbiddenError("主题资源路径不安全");
+    const ext = extname(assetPath).toLowerCase();
+    if (!assetPath || !ext || !ALLOWED_ASSET_EXTENSIONS.has(ext)) {
+      if (assetPath.includes("..") || assetPath.includes("\0") || !ALLOWED_ASSET_EXTENSIONS.has(ext)) {
+        throw new ThemeAssetForbiddenError("不支持的主题资源类型或路径不安全");
+      }
     }
-    const extension = extname(assetPath).toLowerCase();
-    const contentType = ASSET_CONTENT_TYPES[extension];
-    if (!contentType) {
-      throw new ThemeAssetForbiddenError("不支持的主题资源类型");
+    try {
+      const asset = await this.inner.readThemeStaticAsset(themeId, assetPath);
+      return { contentType: asset.contentType, content: asset.content };
+    } catch (err) {
+      if (err instanceof UnsupportedDocumentThemeError) {
+        return undefined;
+      }
+      if (err instanceof DocumentThemeAssetNotFoundError) {
+        throw new ThemeAssetNotFoundError(err.message);
+      }
+      if (err instanceof DocumentThemeAssetForbiddenError) {
+        throw new ThemeAssetForbiddenError(err.message);
+      }
+      if (err instanceof Error && /不是文件/u.test(err.message)) {
+        throw new ThemeAssetNotFoundError(err.message);
+      }
+      throw err;
     }
-
-    if (themeId === SHARED_THEME_ASSET_ID) {
-      const target = await resolveSafeFile(this.sharedRoot, assetPath);
-      return { contentType, content: await readFile(target) };
-    }
-
-    const records = await this.ensureRecords();
-    const rec = records.find((item) => item.manifest.id === themeId);
-    if (!rec) {
-      return undefined;
-    }
-    const target = await resolveSafeFile(rec.directory, assetPath);
-    return { contentType, content: await readFile(target) };
   }
 }

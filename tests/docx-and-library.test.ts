@@ -366,7 +366,7 @@ describe("M04 Library 导出、PDF 增强与可选 DOCX 格式流水线测试", 
         onWarning: (msg) => warnings.push(msg)
       });
       const bundle = await registry.resolveThemeBundle("gov-red-standard");
-      expect(bundle.css).toContain("morphdoc-font-packs: morphdoc-mono@1.0.0");
+      expect(bundle.css).toContain("markdown-font-packs: morphdoc-mono@1.0.0");
       expect(bundle.css).toContain(
         "/renderer/assets/font-packs/morphdoc-mono/1.0.0/mono-regular/web"
       );

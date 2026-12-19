@@ -1,7 +1,7 @@
 {
   "name": "@tidaltolabs/morphdoc-server",
-  "version": "0.6.0",
-  "description": "无业务状态通用同源分页 Markdown 渲染与异步 PDF 导出无头服务",
+  "version": "0.8.0",
+  "description": "无业务状态通用同源分页 Markdown 渲染与异步 PDF/DOCX 导出无头服务（含零重依赖 ./contracts 与 ./client）",
   "license": "Apache-2.0",
   "type": "module",
   "packageManager": "pnpm@11.7.0",
@@ -10,7 +10,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/TidaltoLabs/morphdoc-server.git"
+    "url": "git+https://github.com/TidaltoLabs/morphdoc-server.git"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -24,6 +24,14 @@
     },
     "./cli": {
       "import": "./dist/cli.js"
+    },
+    "./contracts": {
+      "types": "./dist/contracts/index.d.ts",
+      "import": "./dist/contracts/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "import": "./dist/client/index.js"
     }
   },
   "files": [
@@ -45,34 +53,16 @@
   },
   "dependencies": {
     "@mermaid-js/layout-elk": "0.2.2",
-    "@tidaltolabs/markdown-block-styler": "0.6.0",
-    "@tidaltolabs/markdown-document": "0.6.0",
-    "@tidaltolabs/markdown-docx": "0.6.0",
-    "@tidaltolabs/markdown-echarts": "0.6.0",
-    "@tidaltolabs/markdown-font-pack": "0.6.0",
-    "@tidaltolabs/markdown-mermaid": "0.6.0",
-    "@tidaltolabs/markdown-paging": "0.6.0",
-    "@tidaltolabs/markdown-paging-echarts": "0.6.0",
-    "@tidaltolabs/markdown-paging-mermaid": "0.6.0",
-    "@tidaltolabs/paging-engine": "0.6.0",
-    "@tidaltolabs/markdown-theme-assets": "0.6.0",
-    "@tidaltolabs/markdown-theme-enterprise-red-simple": "0.6.0",
-    "@tidaltolabs/markdown-theme-formal-feasibility": "0.6.0",
-    "@tidaltolabs/markdown-theme-formal-regulation": "0.6.0",
-    "@tidaltolabs/markdown-theme-formal-report": "0.6.0",
-    "@tidaltolabs/markdown-theme-github": "0.6.0",
-    "@tidaltolabs/markdown-theme-gov-red-letter": "0.6.0",
-    "@tidaltolabs/markdown-theme-gov-red-standard": "0.6.0",
-    "@tidaltolabs/markdown-theme-pixyll": "0.6.0",
-    "@tidaltolabs/markdown-theme-red-briefing": "0.6.0",
-    "@tidaltolabs/markdown-theme-slate": "0.6.0",
-    "@tidaltolabs/markdown-theme-tender-blind": "0.6.0",
-    "@tidaltolabs/markdown-theme-tender-business-blue": "0.6.0",
-    "@tidaltolabs/markdown-theme-tender-classic": "0.6.0",
-    "@tidaltolabs/markdown-theme-typora-like": "0.6.0",
-    "@tidaltolabs/markdown-theme-whitey": "0.6.0",
-    "@tidaltolabs/markdown-themes-engine": "0.6.0",
-    "@tidaltolabs/paging-pdf": "0.6.0",
+    "@tidaltolabs/markdown-block-styler": "0.8.0",
+    "@tidaltolabs/markdown-document": "0.8.0",
+    "@tidaltolabs/markdown-docx": "0.8.0",
+    "@tidaltolabs/markdown-echarts": "0.8.0",
+    "@tidaltolabs/markdown-font-pack": "0.8.0",
+    "@tidaltolabs/markdown-mermaid": "0.8.0",
+    "@tidaltolabs/markdown-theme-assets": "0.8.0",
+    "@tidaltolabs/markdown-themes": "0.8.0",
+    "@tidaltolabs/paging-engine": "0.8.0",
+    "@tidaltolabs/paging-pdf": "0.8.0",
     "echarts": "6.1.0",
     "fastify": "^5.12.8",
     "katex": "^0.19.1",

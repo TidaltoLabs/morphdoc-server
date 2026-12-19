@@ -70,9 +70,9 @@ const packageVersion = (() => {
       ? resolve(__dirname, "../package.json")
       : resolve(__dirname, "../../package.json");
     const parsed = JSON.parse(readFileSync(pkgPath, "utf-8")) as { version?: string };
-    return parsed.version || "0.3.0";
+    return parsed.version || "0.8.0";
   } catch {
-    return "0.3.0";
+    return "0.8.0";
   }
 })();
 
@@ -153,6 +153,7 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       }
     });
   const imageResolver = createImageResolver({
+    userAgent: `morphdoc-server/${packageVersion}`,
     policy: {
       enabled: config.remoteImageEnabled,
       allowlist: config.remoteImageAllowlist,
@@ -218,7 +219,7 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
         reply.header("Access-Control-Allow-Origin", allowAny ? "*" : origin);
         reply.header(
           "Access-Control-Allow-Headers",
-          "Content-Type, Authorization, X-API-Key"
+          "Content-Type, Authorization, X-API-Key, Last-Event-ID"
         );
         reply.header(
           "Access-Control-Allow-Methods",

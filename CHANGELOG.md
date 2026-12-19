@@ -6,6 +6,25 @@
 
 - 规划后续扩展里程碑：M07（Markdown 卡片长图、分页截图与整篇批量抽图）、M08（Redis/S3 分布式适配器与 Webhook 回调）。
 
+## [0.8.0] - 2026-12-19
+
+### 新增
+
+- 新增零重依赖子路径 `@tidaltolabs/morphdoc-server/contracts`（端点常量含 `fontPackWeb`、错误码、DTO 与 `parseServerTimingHeader`）。
+- 新增零第三方依赖子路径 `@tidaltolabs/morphdoc-server/client`（`createMorphdocClient`、`MorphdocClientError`、Bearer / X-API-Key 鉴权、`Server-Timing` 解析、`AbortSignal`/超时控制与 SSE `subscribeJobEvents` 支持 `Last-Event-ID`、CRLF 分隔与无尾空行 EOF）。
+
+### 变更与瘦身
+
+- 全仓 `@tidaltolabs/*` 依赖锁步升级至 `markdown-kit@0.8.0`：移除 15 个旧主题包、`@tidaltolabs/markdown-themes-engine` 与 3 个旧 `markdown-paging*` 包，切换为 `@tidaltolabs/markdown-themes@0.8.0`。
+- 将 `src/security/image-resolver.ts`、`src/themes/theme-registry.ts` 与 `src/formats/docx-service.ts` 委托收口至 `@tidaltolabs/markdown-document/node` 与 `@tidaltolabs/markdown-docx/{engine,theme}`，消除双份维护（保留 `getDocxFonts`、`UnsupportedThemeError` 400 映射、静态资产扩展名白名单与单页断网采集）。
+
+### 修复
+
+- `ThemeRegistry.readAsset` 严格保留静态资源扩展名白名单（阻断 `theme.json` / `theme.css` 等非资产文件暴露）并将目录/非文件异常统一映射为 404。
+- `ThemeRegistry.readFontPackWebAsset` 恢复校验/读取异常降级与警告回调，并透传上游 `contentType`。
+- `subscribeJobEvents` 延迟 `cleanup()` 至流消费完毕的 `finally` 块，修复 SSE 挂起期间 `AbortSignal` 与 `timeoutMs` 失效问题。
+- CORS `Access-Control-Allow-Headers` 补充 `Last-Event-ID`，支持浏览器跨域 SSE 续订；同步清理 `src/server.ts` 兜底版本号至 `packageVersion` / `0.8.0`。
+
 ## [0.6.0] - 2026-12-15
 
 ### 新增

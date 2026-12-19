@@ -5,31 +5,17 @@
  * - 调用 `@tidaltolabs/markdown-docx/engine` 生成高保真、内嵌受控字体的 `.docx` 二进制。
  */
 import { performance } from "node:perf_hooks";
-import {
-  getPaperDimensionsMm,
-  lengthToMillimeters,
-  millimetersToCssPixels,
-  resolvePageMargins
-} from "@tidaltolabs/markdown-document/config";
 import { SHARED_HIGHLIGHT_CSS } from "@tidaltolabs/markdown-document/browser";
 import {
   DOCX_MIME_TYPE,
-  MAXIMUM_DOCX_MEDIA_BYTES,
-  MAXIMUM_DOCX_MEDIA_EDGE_PIXELS,
-  MAXIMUM_DOCX_MEDIA_PIXELS,
-  MAXIMUM_DOCX_TOTAL_MEDIA_BYTES,
   createDocxFileName,
   docxMediaCapturePlanSchema,
-  type DocxCapability,
-  type DocxMediaCapturePlan,
-  type DocxPngMediaResource,
-  type PreparedDocxMedia
+  type DocxCapability
 } from "@tidaltolabs/markdown-docx/config";
 import {
-  DOCX_STYLE_SLOTS,
-  DocxThemeStyleSnapshotCache,
   createDocxThemeStyleCaptureScript,
   createDocxThemeStyleFingerprint,
+  createExplicitDocxThemeStyleSnapshot,
   normalizeDocxThemeMappingConfig,
   parseDocxThemeStyleRuntimeCapture,
   resolveDocxThemeTokens,
@@ -39,6 +25,8 @@ import {
 import {
   PandocDocxConverter,
   PandocRuntime,
+  buildPreparedDocxMedia,
+  computeDocxContentDimensions,
   type PandocDocxConversionInput,
   type PandocDocxConversionResult,
   type PandocRuntimeResolution
@@ -47,8 +35,6 @@ import type { ServiceConfig } from "../config.js";
 import type { BrowserPool } from "../runtime/browser-pool.js";
 import type { ThemeRegistry } from "../themes/theme-registry.js";
 import type { FormatExecutionContext, OutputArtifact, PreparedDocument } from "./output-format.js";
-
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 
 export class DocxRuntimeUnavailableError extends Error {
   readonly statusCode = 503;
@@ -77,103 +63,6 @@ export interface DocxServiceDependencies {
   pool: BrowserPool;
   pandocRuntime?: PandocRuntimePort | undefined;
   pandocConverter?: PandocConverterPort | undefined;
-}
-
-function readPngDimensions(content: Uint8Array): { width: number; height: number } {
-  if (
-    content.byteLength < 24 ||
-    PNG_SIGNATURE.some((byte, idx) => content[idx] !== byte) ||
-    String.fromCharCode(...content.slice(12, 16)) !== "IHDR"
-  ) {
-    throw new Error("DOCX 媒体截图不是有效的 PNG 文件");
-  }
-  const view = new DataView(content.buffer, content.byteOffset, content.byteLength);
-  const width = view.getUint32(16);
-  const height = view.getUint32(20);
-  if (
-    width < 1 ||
-    height < 1 ||
-    width > MAXIMUM_DOCX_MEDIA_EDGE_PIXELS ||
-    height > MAXIMUM_DOCX_MEDIA_EDGE_PIXELS ||
-    width * height > MAXIMUM_DOCX_MEDIA_PIXELS
-  ) {
-    throw new Error("DOCX 媒体 PNG 像素尺寸超出限制");
-  }
-  return { width, height };
-}
-
-function createExplicitSnapshot(
-  themeId: string,
-  themeFingerprint: string
-): DocxThemeStyleSnapshot {
-  return {
-    schemaVersion: 1,
-    themeId,
-    themeFingerprint,
-    viewport: { widthPx: 794, heightPx: 1123, deviceScaleFactor: 1 },
-    rootFontSizePx: 16,
-    slots: DOCX_STYLE_SLOTS.map(({ name }) => ({ slot: name, matched: false }))
-  };
-}
-
-function computeContentDimensions(prepared: PreparedDocument): {
-  contentWidthPx: number;
-  contentHeightPx: number;
-} {
-  const { paper } = prepared.payload.exportConfig;
-  const dims = getPaperDimensionsMm(paper.format, paper.orientation);
-  const margins = resolvePageMargins(paper, undefined);
-  const contentWidthMm =
-    dims.width - lengthToMillimeters(margins.left) - lengthToMillimeters(margins.right);
-  const contentHeightMm =
-    dims.height - lengthToMillimeters(margins.top) - lengthToMillimeters(margins.bottom);
-  return {
-    contentWidthPx: millimetersToCssPixels(contentWidthMm),
-    contentHeightPx: millimetersToCssPixels(contentHeightMm)
-  };
-}
-
-function validateAndPackCaptures(
-  plan: DocxMediaCapturePlan,
-  captures: ReadonlyMap<string, Buffer>
-): { resources: DocxPngMediaResource[]; totalBytes: number } {
-  let totalBytes = 0;
-  for (const buf of captures.values()) {
-    if (buf.byteLength > MAXIMUM_DOCX_MEDIA_BYTES) {
-      throw new Error("单个 DOCX 媒体 PNG 超出大小限制");
-    }
-    totalBytes += buf.byteLength;
-    if (totalBytes > MAXIMUM_DOCX_TOTAL_MEDIA_BYTES) {
-      throw new Error("DOCX 媒体总字节数超出限制");
-    }
-  }
-  if (captures.size !== plan.targets.length) {
-    throw new Error("DOCX 媒体截图数量与采集计划不一致");
-  }
-
-  const resources = plan.targets.map((target): DocxPngMediaResource => {
-    const buf = captures.get(target.id);
-    if (!buf) {
-      throw new Error(`缺少 DOCX 媒体截图：${target.id}`);
-    }
-    const content = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-    const { width, height } = readPngDimensions(content);
-    const expectedW = Math.round(target.captureWidthPx * target.rasterScale);
-    const expectedH = Math.round(target.captureHeightPx * target.rasterScale);
-    if (Math.abs(width - expectedW) > 2 || Math.abs(height - expectedH) > 2) {
-      throw new Error(`DOCX 媒体 ${target.id} 截图尺寸与计划不匹配`);
-    }
-    return {
-      ...target,
-      fileName: `media-${String(target.ordinal).padStart(3, "0")}.png`,
-      contentType: "image/png",
-      content,
-      pixelWidth: width,
-      pixelHeight: height
-    };
-  });
-
-  return { resources, totalBytes };
 }
 
 export class DocxService {
@@ -230,7 +119,10 @@ export class DocxService {
     const needBrowserThemeCapture =
       mappingConfig.mode !== "explicit" && !this.snapshotCache.has(themeFingerprint);
 
-    const dimensions = computeContentDimensions(prepared);
+    const dimensions = computeDocxContentDimensions(
+      prepared.payload.exportConfig.paper,
+      themeRecord.manifest.pageDefaults?.margins
+    );
     const mediaStarted = performance.now();
 
     const { result: browserOutcome, blockedRequests } =
@@ -341,30 +233,19 @@ export class DocxService {
 
     const snapshot =
       mappingConfig.mode === "explicit"
-        ? createExplicitSnapshot(themeRecord.manifest.id, themeFingerprint)
+        ? createExplicitDocxThemeStyleSnapshot(themeRecord.manifest.id, themeFingerprint)
         : this.snapshotCache.get(themeFingerprint) ??
-          createExplicitSnapshot(themeRecord.manifest.id, themeFingerprint);
+          createExplicitDocxThemeStyleSnapshot(themeRecord.manifest.id, themeFingerprint);
     const themeTokens = resolveDocxThemeTokens({
       snapshot,
       config: mappingConfig
     });
 
-    const { resources, totalBytes } = validateAndPackCaptures(
+    const media = buildPreparedDocxMedia(
       browserOutcome.parsedPlan,
-      browserOutcome.captures
+      browserOutcome.captures,
+      prepared.rendered.warnings
     );
-    const media: PreparedDocxMedia = {
-      resources,
-      echartsErrors: browserOutcome.parsedPlan.echartsErrors,
-      mermaidErrors: browserOutcome.parsedPlan.mermaidErrors,
-      warnings: [
-        ...prepared.rendered.warnings,
-        ...browserOutcome.parsedPlan.echartsErrors,
-        ...browserOutcome.parsedPlan.mermaidErrors
-      ],
-      totalBytes,
-      documentLayout: browserOutcome.parsedPlan.documentLayout ?? { tables: [] }
-    };
 
     await ctx.onStage?.("printing");
     const conversion = await this.converter.convert(
@@ -386,9 +267,6 @@ export class DocxService {
     const tokenWarnings = themeTokens.diagnostics
       .filter((d) => d.severity !== "info")
       .map((d) => d.message);
-
-    // 使用静态导入引用保持类型与包约束验证完整
-    void DocxThemeStyleSnapshotCache;
 
     const docxFileName = createDocxFileName(prepared.payload.fileName);
 

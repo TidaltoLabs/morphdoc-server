@@ -121,5 +121,12 @@ describe("themes/theme-registry 15套内置与本地扩展主题", () => {
     await expect(registry.readAsset("custom-aurora", "missing.png")).rejects.toBeInstanceOf(
       ThemeAssetNotFoundError
     );
+    // 严格拦截非静态资产扩展名（防止 theme.json 等清单文件被公开端点暴露）
+    await expect(registry.readAsset("custom-aurora", "theme.json")).rejects.toBeInstanceOf(
+      ThemeAssetForbiddenError
+    );
+    await expect(registry.readAsset("custom-aurora", "theme.css")).rejects.toBeInstanceOf(
+      ThemeAssetForbiddenError
+    );
   });
 });
