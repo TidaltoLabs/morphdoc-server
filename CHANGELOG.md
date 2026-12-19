@@ -6,6 +6,14 @@
 
 - 规划后续扩展里程碑：M07（Markdown 卡片长图、分页截图与整篇批量抽图）、M08（Redis/S3 分布式适配器与 Webhook 回调）。
 
+## [0.8.2] - 2026-12-19
+
+### 修复与升级
+
+- 全部 `@tidaltolabs/*` 依赖锁步升级至 `markdown-kit@0.8.2`：修复带官方 YAML frontmatter（如 `config.layout: elk`、`config.theme: neutral`）的 Mermaid 图表在 `/api/v1/validate/mermaid` 与 `/api/v1/render/mermaid` 报错「未识别的结构图类型声明」的回归缺陷，同时拦截孤立未闭合 `---`、双段 frontmatter 与 block/flow `securityLevel` 覆写。
+- `markdown-echarts@0.8.2` `./studio` 已脱离 `zod` 依赖。
+- 同步更新 `src/server.ts` 兜底版本号、`deploy/compose.yaml` 与全部文档镜像标签至 `0.8.2` / `0.8.2-full`。
+
 ## [0.8.1] - 2026-12-19
 
 ### 新增与增强

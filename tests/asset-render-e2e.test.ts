@@ -139,6 +139,74 @@ describe("M06 独立图表超分渲染与零浏览器校验集成测试", () => 
     });
     expect(badEc.status).toBe(200);
     expect(await badEc.json()).toMatchObject({ valid: false });
+
+    // 官方 YAML frontmatter 回归：flowchart ELK / sequenceDiagram neutral 通过，未闭合 --- 与 securityLevel 拦截
+    const fmFlow = "---\nconfig:\n  layout: elk\n---\nflowchart LR\n  A[输入] --> B[输出]";
+    const fmFlowVal = await fetch(`${baseUrl}/api/v1/validate/mermaid`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": "asset-test-key" },
+      body: JSON.stringify({ code: fmFlow })
+    });
+    expect(fmFlowVal.status).toBe(200);
+    expect(await fmFlowVal.json()).toMatchObject({
+      valid: true,
+      diagramType: "flowchart",
+      layout: "elk"
+    });
+
+    const fmSeq = "---\nconfig:\n  theme: neutral\n---\nsequenceDiagram\n  U->>S: 请求\n  S-->>U: 返回";
+    const fmSeqVal = await fetch(`${baseUrl}/api/v1/validate/mermaid`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": "asset-test-key" },
+      body: JSON.stringify({ code: fmSeq })
+    });
+    expect(fmSeqVal.status).toBe(200);
+    expect(await fmSeqVal.json()).toMatchObject({
+      valid: true,
+      diagramType: "sequenceDiagram",
+      layout: "dagre"
+    });
+
+    for (const badCode of [
+      "---\nconfig:\n  layout: elk\nflowchart LR\n  A --> B",
+      "---\nconfig:\n  securityLevel: loose\n---\nflowchart LR\n  A --> B",
+      '---\nconfig: { "securityLevel": "loose" }\n---\nflowchart LR\n  A --> B'
+    ]) {
+      const badResp = await fetch(`${baseUrl}/api/v1/validate/mermaid`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-API-Key": "asset-test-key" },
+        body: JSON.stringify({ code: badCode })
+      });
+      expect(badResp.status).toBe(200);
+      expect(await badResp.json()).toMatchObject({ valid: false });
+    }
+  });
+
+  it("真实 Chromium 渲染带官方 YAML frontmatter 的 Mermaid（flowchart ELK 与 sequenceDiagram neutral）", async () => {
+    const fmFlowSvg = await fetch(`${baseUrl}/api/v1/render/mermaid`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": "asset-test-key" },
+      body: JSON.stringify({
+        code: "---\nconfig:\n  layout: elk\n---\nflowchart LR\n  A[输入] --> B[输出]",
+        format: "svg"
+      })
+    });
+    expect(fmFlowSvg.status).toBe(200);
+    expect(fmFlowSvg.headers.get("x-layout-used")).toBe("elk");
+    const flowSvgText = await fmFlowSvg.text();
+    expect(flowSvgText).toContain("<svg");
+
+    const fmSeqSvg = await fetch(`${baseUrl}/api/v1/render/mermaid`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": "asset-test-key" },
+      body: JSON.stringify({
+        code: "---\nconfig:\n  theme: neutral\n---\nsequenceDiagram\n  U->>S: 请求\n  S-->>U: 返回",
+        format: "svg"
+      })
+    });
+    expect(fmSeqSvg.status).toBe(200);
+    const seqSvgText = await fmSeqSvg.text();
+    expect(seqSvgText).toContain("<svg");
   });
 
   it("真实 Chromium 渲染 Mermaid 多格式（超分 PNG / 透明 PNG / WebP / JPEG / SVG / preset / contain）", async () => {
