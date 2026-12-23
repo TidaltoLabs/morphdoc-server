@@ -7,6 +7,21 @@
 /** 支持的文档异步/同步渲染输出格式 */
 export type DocumentRenderFormat = "pdf" | "preview-html" | "docx";
 
+/** 支持的 HTML 渲染模式（运行时只读白名单） */
+export const HTML_RAW_MODES = ["safe", "off"] as const;
+/** 支持的 HTML 渲染模式 */
+export type HtmlRawMode = (typeof HTML_RAW_MODES)[number];
+
+/** 支持的 `<details>` 折叠块渲染模式（运行时只读白名单） */
+export const HTML_DETAILS_MODES = ["native", "expand-all"] as const;
+/** 支持的 `<details>` 折叠块渲染模式 */
+export type HtmlDetailsMode = (typeof HTML_DETAILS_MODES)[number];
+
+/** 支持的 DOCX HTML 分级混合路由模式（运行时只读白名单） */
+export const DOCX_HTML_MODES = ["auto", "snapshot", "raw-text"] as const;
+/** 支持的 DOCX HTML 分级混合路由模式 */
+export type DocxHtmlMode = (typeof DOCX_HTML_MODES)[number];
+
 /** 支持的独立图表资产输出格式（运行时只读白名单） */
 export const ASSET_OUTPUT_FORMATS = ["png", "webp", "jpeg", "svg"] as const;
 /** 支持的独立图表资产输出格式 */
@@ -211,6 +226,11 @@ export interface CapabilitiesResponseDto {
   supportedPaperFormats: string[];
   formats: Record<string, unknown>;
   docx: Record<string, unknown>;
+  html?: {
+    rawModes: HtmlRawMode[];
+    detailsModes: HtmlDetailsMode[];
+    docxHtmlModes: DocxHtmlMode[];
+  } | undefined;
   assets: Record<string, unknown>;
   themesCount: number;
   authEnabled: boolean;
@@ -238,6 +258,8 @@ export interface RenderDocumentRequestDto {
   includeCover?: boolean | undefined;
   breaks?: boolean | undefined;
   enableBlockStyler?: boolean | undefined;
+  rawHtml?: HtmlRawMode | undefined;
+  detailsMode?: HtmlDetailsMode | undefined;
 }
 
 /** PDF / DOCX / 预览 HTML 通用渲染请求 DTO */
@@ -248,6 +270,7 @@ export interface RenderExportRequestDto extends RenderDocumentRequestDto {
   echartsAutoPolish?: boolean | undefined;
   mermaidAutoFallback?: boolean | undefined;
   extraCss?: string | undefined;
+  htmlMode?: DocxHtmlMode | undefined;
   [key: string]: unknown;
 }
 

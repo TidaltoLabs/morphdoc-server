@@ -17,6 +17,11 @@ import {
 import { PandocDocxConversionError } from "@tidaltolabs/markdown-docx/engine";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
+import {
+  DOCX_HTML_MODES,
+  HTML_DETAILS_MODES,
+  HTML_RAW_MODES
+} from "./contracts/index.js";
 import { createStorageRuntime, type StorageRuntime } from "./adapters/factory.js";
 import type { ServiceConfig } from "./config.js";
 import { DocxRuntimeUnavailableError, DocxService } from "./formats/docx-service.js";
@@ -70,9 +75,9 @@ const packageVersion = (() => {
       ? resolve(__dirname, "../package.json")
       : resolve(__dirname, "../../package.json");
     const parsed = JSON.parse(readFileSync(pkgPath, "utf-8")) as { version?: string };
-    return parsed.version || "0.8.2";
+    return parsed.version || "0.9.0";
   } catch {
-    return "0.8.2";
+    return "0.9.0";
   }
 })();
 
@@ -321,6 +326,11 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       supportedPaperFormats,
       formats: renderService.formats.listFormats(),
       docx,
+      html: {
+        rawModes: [...HTML_RAW_MODES],
+        detailsModes: [...HTML_DETAILS_MODES],
+        docxHtmlModes: [...DOCX_HTML_MODES]
+      },
       assets: assetService.getCapabilities(),
       themesCount: list.length,
       authEnabled: config.apiKeys.length > 0,

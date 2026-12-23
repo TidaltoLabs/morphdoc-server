@@ -18,6 +18,12 @@ import {
   type PagedDocumentRenderResult,
   type PartialExportConfigInput
 } from "@tidaltolabs/markdown-document";
+import { SHARED_HTML_BASE_CSS } from "@tidaltolabs/markdown-document/browser";
+import {
+  docxHtmlModeSchema,
+  type DocxHtmlMode
+} from "@tidaltolabs/markdown-docx/config";
+import { prepareMarkdownForDocxHtml } from "@tidaltolabs/markdown-docx/engine";
 import { generatePagedPdf } from "@tidaltolabs/paging-pdf";
 import { createPlaywrightPdfSession } from "@tidaltolabs/paging-pdf/playwright";
 import type { ServiceConfig } from "../config.js";
@@ -55,7 +61,10 @@ export const renderRequestSchema = shorthandRenderOptionsSchema.extend({
   enableBlockStyler: z.boolean().optional(),
   echartsAutoPolish: z.boolean().optional(),
   mermaidAutoFallback: z.boolean().optional(),
-  extraCss: z.string().max(512 * 1024).optional()
+  extraCss: z.string().max(512 * 1024).optional(),
+  rawHtml: z.enum(["safe", "off"]).optional(),
+  detailsMode: z.enum(["native", "expand-all"]).optional(),
+  htmlMode: docxHtmlModeSchema.optional()
 });
 
 export const renderDocumentSchema = z.object({
@@ -64,7 +73,9 @@ export const renderDocumentSchema = z.object({
   resources: z.unknown().optional(),
   includeCover: z.boolean().optional(),
   breaks: z.boolean().optional(),
-  enableBlockStyler: z.boolean().optional()
+  enableBlockStyler: z.boolean().optional(),
+  rawHtml: z.enum(["safe", "off"]).optional(),
+  detailsMode: z.enum(["native", "expand-all"]).optional()
 });
 
 export type RenderDocumentInput = z.infer<typeof renderRequestSchema>;
@@ -166,7 +177,9 @@ export class RenderService {
         warnings: resolvedImages.warnings,
         breaks: Boolean(req.breaks),
         enableBlockStyler: Boolean(req.enableBlockStyler),
-        includeFallbackCover: Boolean(req.includeCover)
+        includeFallbackCover: Boolean(req.includeCover),
+        htmlPolicy: { rawHtml: req.rawHtml ?? "safe" },
+        detailsMode: req.detailsMode ?? "native"
       });
     } catch (err) {
       if (err instanceof MarkdownDocumentParseError) {
@@ -259,21 +272,63 @@ export class RenderService {
       req.includeCover ??
       (themeBundle.summary.defaultCover && Boolean(frontMatter.metadata.title));
 
+    const effectiveRawHtml = req.rawHtml ?? "safe";
+    // PDF 与 DOCX 默认展开 `<details>` 折叠块以便印刷阅读，网页预览默认保持原生折叠
+    const effectiveDetailsMode =
+      req.detailsMode ?? (target === "preview" ? "native" : "expand-all");
+    const renderOptions = {
+      ...(req.language ? { language: req.language } : {}),
+      imageSourceMap: resolvedImages.sources,
+      warnings: resolvedImages.warnings,
+      breaks: Boolean(req.breaks),
+      enableBlockStyler: Boolean(req.enableBlockStyler),
+      includeFallbackCover,
+      htmlPolicy: { rawHtml: effectiveRawHtml },
+      detailsMode: effectiveDetailsMode
+    };
+
     let rendered;
     try {
-      rendered = renderMarkdown(req.markdown, {
-        ...(req.language ? { language: req.language } : {}),
-        imageSourceMap: resolvedImages.sources,
-        warnings: resolvedImages.warnings,
-        breaks: Boolean(req.breaks),
-        enableBlockStyler: Boolean(req.enableBlockStyler),
-        includeFallbackCover
-      });
+      rendered = renderMarkdown(req.markdown, renderOptions);
     } catch (err) {
       if (err instanceof MarkdownDocumentParseError) {
         throw new InvalidRenderParamsError(err.message, { cause: err });
       }
       throw err;
+    }
+
+    // DOCX HTML 快照打通：仅对用于浏览器媒体捕获的 payloadDocument 注入快照包装，保持主 rendered.markdownBody 干净
+    let effectiveHtmlMode: DocxHtmlMode | undefined;
+    let payloadDocument = rendered;
+    if (target === "docx") {
+      effectiveHtmlMode =
+        effectiveRawHtml === "off" ? "raw-text" : (req.htmlMode ?? "auto");
+      if (effectiveHtmlMode !== "raw-text") {
+        // 禁止向 prepareMarkdownForDocxHtml 提前传入 imageSourceMap，防止被拦截/失败的 SVG data URI
+        // 在 browserMarkdown 中变成 ![](data:image/svg+xml;...) 并被 markdown-it validateLink 拒为纯文本。
+        // 统一交由下方 renderMarkdown(..., renderOptions) 在渲染与清洗阶段安全替换并挂载 md-document-image。
+        const preparedHtml = prepareMarkdownForDocxHtml(rendered.markdownBody, {
+          htmlMode: effectiveHtmlMode
+        });
+        if (
+          preparedHtml.snapshotBlocks.length > 0 ||
+          preparedHtml.browserMarkdown !== rendered.markdownBody
+        ) {
+          const previewRendered = renderMarkdown(
+            preparedHtml.browserMarkdown,
+            {
+              ...renderOptions,
+              // 预览包装稿仅用于浏览器 DOM 快照采集，避免重复合并图片 warning
+              warnings: []
+            }
+          );
+          payloadDocument = {
+            ...rendered,
+            articleHtml: previewRendered.articleHtml,
+            bodyHtml: previewRendered.bodyHtml
+          };
+        }
+      }
     }
 
     // 构造新 metadata 副本做元数据兜底，避免原地修改配置对象
@@ -296,13 +351,14 @@ export class RenderService {
     const extraCss = [
       echartsBaseCss,
       req.enableBlockStyler ? blockStylerBaseCss : "",
+      SHARED_HTML_BASE_CSS,
       req.extraCss ?? ""
     ]
       .filter(Boolean)
       .join("\n");
 
     const payload = createPagedDocumentPayload({
-      document: rendered,
+      document: payloadDocument,
       fileName,
       themeCss: themeBundle.css,
       extraCss,
@@ -318,7 +374,8 @@ export class RenderService {
       rendered,
       payload,
       themeId: themeBundle.summary.id,
-      fileName
+      fileName,
+      ...(effectiveHtmlMode !== undefined ? { htmlMode: effectiveHtmlMode } : {})
     };
   }
 

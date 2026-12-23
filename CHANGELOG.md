@@ -6,6 +6,17 @@
 
 - 规划后续扩展里程碑：M07（Markdown 卡片长图、分页截图与整篇批量抽图）、M08（Redis/S3 分布式适配器与 Webhook 回调）。
 
+## [0.9.0] - 2026-12-23
+
+### 新增与升级
+
+- 全部 `@tidaltolabs/*` 依赖锁步升级至 `markdown-kit@0.9.0`：接入安全 HTML 双向混合解析、缩进 HTML 表格/`<picture>`/`<details>` 内嵌图片提取修复与方案 C 分级混合 HTML→DOCX 路由。
+- `/contracts` 导出零重依赖运行时常量与类型：`HTML_RAW_MODES`（`HtmlRawMode`）、`HTML_DETAILS_MODES`（`HtmlDetailsMode`）、`DOCX_HTML_MODES`（`DocxHtmlMode`）；扩展 `RenderDocumentRequestDto`、`RenderExportRequestDto` 与 `CapabilitiesResponseDto.html`。
+- `/api/v1/render/document`、`/api/v1/render/pdf`、`/api/v1/render/preview-html`、`/api/v1/render/docx` 与异步 `/api/v1/jobs` 全面支持 `rawHtml`（`"safe" | "off"`，默认 `"safe"`）与 `detailsMode`（`"native" | "expand-all"`，预览默认 `"native"`、PDF/DOCX 默认 `"expand-all"`）；DOCX 接口暴露 `htmlMode`（`"auto" | "snapshot" | "raw-text"`，默认 `"auto"`，`rawHtml: "off"` 时强制降级为 `"raw-text"`）。
+- `RenderService.prepareDocument` 打通 DOCX HTML 快照链路：仅对浏览器媒体捕获 `payloadDocument` 注入快照包装，保持主 `rendered.markdownBody` 干净，并把 `SHARED_HTML_BASE_CSS` 注入 `extraCss`（位于 `themeCss` 之后）。
+- 新增 `tests/html-and-docx-mode-e2e.test.ts`（含 `htmlMode` 三模式、伪造快照围栏防御、XSS/SSRF 红队、缩进 HTML 图片提取、多页 PDF 与真实 Pandoc 3.9.0.2 OOXML 门禁）；增强 `scripts/smoke-server.mjs` 与 `release.yml` 双架构 `full` 容器 HTML DOCX 冒烟校验。
+- 同步更新 `src/server.ts` 兜底版本号、`deploy/compose.yaml` 与文档镜像标签至 `0.9.0` / `0.9.0-full`。
+
 ## [0.8.2] - 2026-12-19
 
 ### 修复与升级

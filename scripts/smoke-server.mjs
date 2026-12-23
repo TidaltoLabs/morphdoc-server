@@ -88,7 +88,41 @@ try {
   const caps = await capResp.json();
   assert.ok(Array.isArray(caps.formats) && caps.formats.includes("docx"), "应注册 docx 格式处理器");
   assert.ok(caps.docx && typeof caps.docx.status === "string", "capabilities 应返回 docx 运行时状态");
+  assert.ok(
+    caps.html &&
+      Array.isArray(caps.html.docxHtmlModes) &&
+      caps.html.docxHtmlModes.includes("auto") &&
+      caps.html.docxHtmlModes.includes("snapshot") &&
+      caps.html.docxHtmlModes.includes("raw-text"),
+    "capabilities 应暴露 html.docxHtmlModes 三模式"
+  );
   assert.ok(caps.assets && Array.isArray(caps.assets.formats) && caps.assets.formats.includes("png"), "capabilities 应声明 assets 图表渲染能力");
+
+  // 2.5 安全 HTML /api/v1/render/document 冒烟（含 XSS 拦截与代码围栏保留）
+  const htmlDocResp = await fetch(`${baseUrl}/api/v1/render/document`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      markdown: [
+        "```html",
+        "<script>alert(1)</script>",
+        "```",
+        "",
+        "```html preview",
+        "<style>.smoke-card { color: #1f5463; padding: 8px; }</style>",
+        '<div class="smoke-card">安全 HTML 冒烟卡片</div>',
+        "```",
+        "",
+        '<img src="http://127.0.0.1/blocked.png" onerror="alert(2)">'
+      ].join("\n")
+    })
+  });
+  assert.equal(htmlDocResp.status, 200);
+  const htmlDoc = await htmlDocResp.json();
+  assert.ok(htmlDoc.articleHtml.includes('data-md-html-root="true"'), "render/document 应输出 data-md-html-root");
+  assert.ok(!htmlDoc.bodyHtml.includes("<script"), "render/document 不得残留 <script");
+  assert.ok(!htmlDoc.bodyHtml.includes("onerror"), "render/document 不得残留 onerror");
+  assert.ok(htmlDoc.bodyHtml.includes("md-html-block"), "显式 html preview 围栏应渲染为 scoped 块");
 
   const themesResp = await fetch(`${baseUrl}/api/v1/themes`, {
     headers: { Authorization: `Bearer ${apiKey}` }
@@ -97,7 +131,7 @@ try {
   const { themes } = await themesResp.json();
   assert.equal(themes.length, 15, "应内置全部 15 套官方主题");
 
-  // 3. 同步 PDF 渲染校验
+  // 3. 同步 PDF 渲染校验（覆盖公式、Scoped HTML 卡片与 details）
   const syncResp = await fetch(`${baseUrl}/api/v1/render/pdf`, {
     method: "POST",
     headers: {
@@ -105,7 +139,18 @@ try {
       "X-API-Key": apiKey
     },
     body: JSON.stringify({
-      markdown: "# 冒烟验证\n\n支持 $a^2+b^2=c^2$ 与中文排版。",
+      markdown: [
+        "# 冒烟验证",
+        "",
+        "支持 $a^2+b^2=c^2$ 与中文排版。",
+        "",
+        "```html preview",
+        "<style>.pdf-smoke { border: 1px solid #cbd5e1; padding: 8px; }</style>",
+        '<div class="pdf-smoke">PDF 安全 HTML 卡片</div>',
+        "```",
+        "",
+        "<details><summary>附录</summary><p>PDF 默认展开</p></details>"
+      ].join("\n"),
       theme: "slate"
     })
   });

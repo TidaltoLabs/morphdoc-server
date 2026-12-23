@@ -259,7 +259,8 @@ export class DocxService {
         fonts: themeFonts,
         metadata: prepared.rendered.metadata,
         semanticDocument: prepared.rendered.semanticDocument,
-        media
+        media,
+        ...(prepared.htmlMode !== undefined ? { htmlMode: prepared.htmlMode } : {})
       },
       ctx.signal
     );

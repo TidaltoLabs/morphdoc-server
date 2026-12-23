@@ -202,6 +202,42 @@ jobs:
               }
               console.log("容器 DOCX 冒烟通过，字节数:", buf.byteLength);
             '
+
+            for HTML_MODE in auto snapshot; do
+              HTML_PAYLOAD=$(node -e '
+                const mode = process.argv[1];
+                const md = [
+                  "# 容器 HTML DOCX 冒烟",
+                  "",
+                  "```html preview",
+                  "<style>.c { background: linear-gradient(135deg,#1f5463,#2c7a7b); color: #fff; padding: 10px; }</style>",
+                  "<div class=\"c\"><strong>容器快照</strong></div>",
+                  "```",
+                  "",
+                  "<table><thead><tr><th>列</th><th>值</th></tr></thead><tbody><tr><td>原生表格</td><td>OK</td></tr></tbody></table>",
+                  "",
+                  "<script>alert(1)</script>"
+                ].join("\n");
+                process.stdout.write(JSON.stringify({ markdown: md, theme: "formal-report", htmlMode: mode }));
+              ' "$HTML_MODE")
+              curl -fsS -X POST http://127.0.0.1:3000/api/v1/render/docx \
+                -H 'Content-Type: application/json' \
+                -d "$HTML_PAYLOAD" \
+                -o "/tmp/smoke-html-${HTML_MODE}.docx"
+              python3 -c '
+                import sys, zipfile
+                path, mode = sys.argv[1], sys.argv[2]
+                data = open(path, "rb").read()
+                assert data[:2] == b"PK" and len(data) > 5000, f"{mode} 无效 DOCX: {len(data)}"
+                with zipfile.ZipFile(path) as zf:
+                    doc_xml = zf.read("word/document.xml").decode("utf-8")
+                    assert "<script" not in doc_xml, f"{mode} 泄漏 <script"
+                    assert "data-md-docx-html-snapshot" not in doc_xml, f"{mode} 泄漏快照标记"
+                    media = [n for n in zf.namelist() if n.startswith("word/media/") and n.endswith(".png")]
+                    assert len(media) >= 1, f"{mode} 缺少 HTML 快照图片"
+                    print(f"容器 DOCX HTML ({mode}) 冒烟通过: bytes={len(data)}, media={len(media)}")
+              ' "/tmp/smoke-html-${HTML_MODE}.docx" "$HTML_MODE"
+            done
           else
             STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:3000/api/v1/render/docx \
               -H 'Content-Type: application/json' \

@@ -7,6 +7,7 @@ import type {
   PagedDocumentRenderResult,
   RenderedMarkdown
 } from "@tidaltolabs/markdown-document";
+import type { DocxHtmlMode } from "@tidaltolabs/markdown-docx/config";
 
 export type ContentBlockDiagnostic = PagedDocumentRenderResult["diagnostics"][number];
 
@@ -29,6 +30,8 @@ export interface PreparedDocument {
   payload: PagedDocumentPayload;
   themeId: string;
   fileName: string;
+  /** DOCX 分级混合 HTML 路由模式（仅 `docx` 目标生效） */
+  htmlMode?: DocxHtmlMode | undefined;
 }
 
 export interface OutputArtifact {
