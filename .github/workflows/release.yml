@@ -85,7 +85,12 @@ jobs:
         run: |
           npm --version
           TGZ=$(ls "$PWD"/release-tarballs/*.tgz | head -n 1)
-          npm publish "$TGZ" --access public --provenance
+          PKG_VER=$(tar -xOzf "$TGZ" package/package.json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));process.stdout.write(d.version)")
+          if npm view "@tidaltolabs/morphdoc-server@${PKG_VER}" version --registry=https://registry.npmjs.org/ >/dev/null 2>&1; then
+            echo "@tidaltolabs/morphdoc-server@${PKG_VER} 已存在于 npm，跳过重复发布"
+          else
+            npm publish "$TGZ" --access public --provenance
+          fi
 
   build-image:
     name: Build & Smoke Docker (${{ matrix.variant }} / ${{ matrix.arch }})
@@ -224,19 +229,7 @@ jobs:
                 -H 'Content-Type: application/json' \
                 -d "$HTML_PAYLOAD" \
                 -o "/tmp/smoke-html-${HTML_MODE}.docx"
-              python3 -c '
-                import sys, zipfile
-                path, mode = sys.argv[1], sys.argv[2]
-                data = open(path, "rb").read()
-                assert data[:2] == b"PK" and len(data) > 5000, f"{mode} 无效 DOCX: {len(data)}"
-                with zipfile.ZipFile(path) as zf:
-                    doc_xml = zf.read("word/document.xml").decode("utf-8")
-                    assert "<script" not in doc_xml, f"{mode} 泄漏 <script"
-                    assert "data-md-docx-html-snapshot" not in doc_xml, f"{mode} 泄漏快照标记"
-                    media = [n for n in zf.namelist() if n.startswith("word/media/") and n.endswith(".png")]
-                    assert len(media) >= 1, f"{mode} 缺少 HTML 快照图片"
-                    print(f"容器 DOCX HTML ({mode}) 冒烟通过: bytes={len(data)}, media={len(media)}")
-              ' "/tmp/smoke-html-${HTML_MODE}.docx" "$HTML_MODE"
+              python3 -c "import sys, zipfile; p, m = sys.argv[1], sys.argv[2]; d = open(p, 'rb').read(); assert d[:2] == b'PK' and len(d) > 5000, f'{m} invalid DOCX: {len(d)}'; zf = zipfile.ZipFile(p); x = zf.read('word/document.xml').decode('utf-8'); assert '<script' not in x, f'{m} leaked <script'; assert 'data-md-docx-html-snapshot' not in x, f'{m} leaked snapshot marker'; media = [n for n in zf.namelist() if n.startswith('word/media/') and n.endswith('.png')]; assert len(media) >= 1, f'{m} missing HTML snapshot PNG'; print(f'容器 DOCX HTML ({m}) 冒烟通过: bytes={len(d)}, media={len(media)}')" "/tmp/smoke-html-${HTML_MODE}.docx" "$HTML_MODE"
             done
           else
             STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:3000/api/v1/render/docx \
