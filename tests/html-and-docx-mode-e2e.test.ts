@@ -577,6 +577,93 @@ describe("v0.9.0 安全 HTML、SSRF 防护与 DOCX htmlMode 全链路测试", ()
     }
   });
 
+  it("二次渲染隔离端到端回归：document / preview-html / pdf / docx 在 breaks: true 下转义不误解析且合法混合容器正常", async () => {
+    const mixedMd = [
+      String.raw`\*\*提示：\*\*1. 转义`,
+      "",
+      String.raw`\*斜体转义\*`,
+      "",
+      String.raw`\[非链接\](https://example.com)`,
+      "",
+      "<div>**块内加粗**</div>",
+      "",
+      String.raw`<div>\*\*块内转义\*\*</div>`,
+      "",
+      "<table><tr><td>**单元格加粗**</td></tr></table>",
+      "",
+      "<details><summary>**标题**</summary>内容</details>",
+      "",
+      "<details><summary>口径说明</summary>\n\n分母为**应检人数**\n\n</details>",
+      "",
+      "$$",
+      "a**b：**1",
+      "$$"
+    ].join("\n");
+
+    const localWeb = renderMarkdown(mixedMd, { breaks: true });
+    const docResp = await fetch(`${baseUrl}/api/v1/render/document`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: mixedMd, breaks: true })
+    });
+    expect(docResp.status).toBe(200);
+    const doc = (await docResp.json()) as { bodyHtml: string };
+    expect(doc.bodyHtml).toBe(localWeb.bodyHtml);
+    expect(doc.bodyHtml).toContain("<p>**提示：**1. 转义</p>");
+    expect(doc.bodyHtml).toContain("<p>*斜体转义*</p>");
+    expect(doc.bodyHtml).toContain("[非链接](");
+    expect(doc.bodyHtml).toContain("<div><strong>块内加粗</strong></div>");
+    expect(doc.bodyHtml).toContain("<div>**块内转义**</div>");
+    expect(doc.bodyHtml).toContain("<td><strong>单元格加粗</strong></td>");
+    expect(doc.bodyHtml).toContain("<summary><strong>标题</strong></summary>");
+    expect(doc.bodyHtml).toContain("<summary>口径说明</summary>");
+    expect(doc.bodyHtml).toContain("<p>分母为<strong>应检人数</strong></p>");
+    expect(doc.bodyHtml).not.toContain("<strong>提示：</strong>");
+    expect(doc.bodyHtml).not.toContain("<em>斜体转义</em>");
+    expect(doc.bodyHtml).not.toContain("<strong>块内转义</strong>");
+    expect(doc.bodyHtml).not.toContain("<strong>b：</strong>");
+    expect(doc.bodyHtml).not.toContain(">非链接</a>");
+    expect(doc.bodyHtml).not.toContain("<br><br>");
+
+    const previewResp = await fetch(`${baseUrl}/api/v1/render/preview-html`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: mixedMd, theme: "typora-github", breaks: true })
+    });
+    expect(previewResp.status).toBe(200);
+    const preview = (await previewResp.json()) as { html: string };
+    expect(preview.html).toContain("**提示：**1. 转义");
+    expect(preview.html).toContain("*斜体转义*");
+    expect(preview.html).toContain("[非链接](");
+    expect(preview.html).toContain("**块内转义**");
+    expect(preview.html).toMatch(/<strong\b[^>]*>块内加粗<\/strong>/u);
+    expect(preview.html).toMatch(/<strong\b[^>]*>单元格加粗<\/strong>/u);
+    expect(preview.html).toMatch(/<strong\b[^>]*>标题<\/strong>/u);
+    expect(preview.html).toMatch(/<strong\b[^>]*>应检人数<\/strong>/u);
+    expect(preview.html).not.toMatch(/<strong\b[^>]*>提示：<\/strong>/u);
+    expect(preview.html).not.toMatch(/<em\b[^>]*>斜体转义<\/em>/u);
+    expect(preview.html).not.toMatch(/<strong\b[^>]*>块内转义<\/strong>/u);
+    expect(preview.html).not.toMatch(/<strong\b[^>]*>b：<\/strong>/u);
+    expect(preview.html).not.toContain(">非链接</a>");
+    expect(preview.html).not.toContain("<br><br>");
+
+    const pdfResp = await fetch(`${baseUrl}/api/v1/render/pdf`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: mixedMd, theme: "typora-github" })
+    });
+    expect(pdfResp.status).toBe(200);
+    expect(Buffer.from(await pdfResp.arrayBuffer()).subarray(0, 5).toString("ascii")).toBe("%PDF-");
+
+    const docxResp = await fetch(`${baseUrl}/api/v1/render/docx`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: mixedMd, theme: "formal-report" })
+    });
+    expect(docxResp.status).toBe(200);
+    expect(docxResp.headers.get("content-type")).toBe(DOCX_MIME_TYPE);
+  });
+
   it("DOCX htmlMode 三模式矩阵、rawHtml=off 降级、伪造围栏防御与异步任务链路", async () => {
     capturedConversions.length = 0;
 

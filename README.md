@@ -11,8 +11,8 @@
 ## 核心特性
 
 - **双镜像变体 & 双架构支持**：
-  - 轻量标准版（`0.9.1` / `latest`，Apache-2.0）：仅含 Node 26 + 中文字体 + 无头 Chromium，开箱渲染 PDF 与独立分页预览 HTML（DOCX 请求返回 `503 DOCX_RUNTIME_UNAVAILABLE`）；
-  - 全功能基座版（`0.9.1-full` / `full`）：在标准版上内置双架构 SHA256 校验的官方 Pandoc `3.9.0.2`，开箱同步/异步支持高保真 Word（`.docx`）导出，也是 `MorphDoc Web` 官方基础镜像。
+  - 轻量标准版（`0.9.2` / `latest`，Apache-2.0）：仅含 Node 26 + 中文字体 + 无头 Chromium，开箱渲染 PDF 与独立分页预览 HTML（DOCX 请求返回 `503 DOCX_RUNTIME_UNAVAILABLE`）；
+  - 全功能基座版（`0.9.2-full` / `full`）：在标准版上内置双架构 SHA256 校验的官方 Pandoc `3.9.0.2`，开箱同步/异步支持高保真 Word（`.docx`）导出，也是 `MorphDoc Web` 官方基础镜像。
 - **单容器自包含 & 编程式 Library 集成**：支持 CLI 独立启动（`node dist/cli.js`）及作为 npm Library（`createMorphdocServer` / `RenderService` / `DocxService`）在进程内编程式拉起。
 - **全量继承 MorphDoc 排版能力**：支持 `ExportConfig v4`、4 类语义文档画像（`official` 公文 / `briefing` 简报 / `project-report` 项目报告 / `tender` 标书）、15 套内置主题 + `LOCAL_THEMES_DIR` 扩展、受校验字体包（`@tidaltolabs/markdown-font-pack` / `FONT_PACK_ROOT`）、KaTeX 0.19.1 公式、代码高亮、脚注、任务列表、GitHub Alerts、ECharts 与 Mermaid（ELK/Dagre）。
 - **高清图表资产直出与零浏览器校验（`0.6.0` 新增）**：支持 Mermaid 源码与 ECharts YAML 契约直接渲染为超分辨率大图（`png` / `webp` / `jpeg` / 矢量 `svg`），支持主题切换、透明底、逻辑尺寸与物理目标像素控制、`im-card`/`hd`/`slide-16x9`/`print-300dpi`/`uhd-4k` 预设及两级默认值兜底，面向 IM 卡片与汇报插图直连场景。
@@ -37,11 +37,11 @@
 
 ```bash
 # 轻量标准版（纯 PDF / HTML，Apache-2.0）
-docker pull ghcr.io/tidaltolabs/morphdoc-server:0.9.1
+docker pull ghcr.io/tidaltolabs/morphdoc-server:0.9.2
 docker pull ghcr.io/tidaltolabs/morphdoc-server:latest
 
 # 全功能版（内置双架构 Pandoc 3.9.0.2，支持 PDF + HTML + DOCX）
-docker pull ghcr.io/tidaltolabs/morphdoc-server:0.9.1-full
+docker pull ghcr.io/tidaltolabs/morphdoc-server:0.9.2-full
 docker pull ghcr.io/tidaltolabs/morphdoc-server:full
 ```
 
@@ -57,7 +57,7 @@ docker run -d \
   --shm-size=256m \
   -e HOST=0.0.0.0 \
   -e TZ=Asia/Shanghai \
-  ghcr.io/tidaltolabs/morphdoc-server:0.9.1-full
+  ghcr.io/tidaltolabs/morphdoc-server:0.9.2-full
 ```
 
 **公网 / 跨团队生产部署（开启轻量 API Key 鉴权 + 受控远程图片白名单）**：
@@ -75,7 +75,7 @@ docker run -d \
   -e REMOTE_IMAGE_ALLOWLIST='["https://cdn.example.com/assets/"]' \
   -e PDF_CONCURRENCY=2 \
   -e PDF_MAX_QUEUE=6 \
-  ghcr.io/tidaltolabs/morphdoc-server:0.9.1
+  ghcr.io/tidaltolabs/morphdoc-server:0.9.2
 ```
 
 ### 3. 使用 Docker Compose 启动
@@ -109,7 +109,7 @@ pnpm run start
 官方镜像默认以非 root 用户 `node` 运行，并在 `/etc/fonts/conf.d/65-morphdoc-zh-cn.conf` 配置了思源黑/宋体（Noto CJK）到 `FandolHei`/`FandolSong` 的映射。你可以直接 `FROM` 官方镜像叠加企业字体与私有主题：
 
 ```dockerfile
-FROM ghcr.io/tidaltolabs/morphdoc-server:0.9.1-full
+FROM ghcr.io/tidaltolabs/morphdoc-server:0.9.2-full
 
 # 1. 临时切换为 root 安装额外字体并刷新 fontconfig 缓存
 USER root

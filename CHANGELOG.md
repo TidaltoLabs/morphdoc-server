@@ -6,6 +6,13 @@
 
 - 规划后续扩展里程碑：M07（Markdown 卡片长图、分页截图与整篇批量抽图）、M08（Redis/S3 分布式适配器与 Webhook 回调）。
 
+## [0.9.2] - 2026-12-26
+
+### 修复
+- 全部 10 个 `@tidaltolabs/*` 依赖锁步升级至 `markdown-kit@0.9.2`：通过 `@tidaltolabs/markdown-html@0.9.2` 的零注入 `html_block` 源码区间隔离与 `@tidaltolabs/markdown-document@0.9.2` 统一复用 `renderMarkdownWithHtml`，彻底消除 `breaks: true/false` 下反转义星号/斜体/链接及多行 `$` 公式被二次渲染或产生重复 `<br><br>` 的缺陷，同时保留合法混合容器解析与块内反转义。
+- 补齐 `tests/html-and-docx-mode-e2e.test.ts` 全链路回归（覆盖 `document` / `preview-html` / `pdf` / `docx`，9 文件 / 47 条测试全绿）。
+- 同步更新 `src/server.ts` 兜底版本号、`deploy/compose.yaml` 与文档镜像标签至 `0.9.2` / `0.9.2-full`。
+
 ## [0.9.1] - 2026-12-26
 
 ### 新增与升级
