@@ -329,6 +329,30 @@ export interface JobProgressEventDto {
   timestamp: string;
 }
 
+/** HTML/CSS 安全清洗与规整诊断 DTO（已脱敏，不含敏感原文） */
+export interface HtmlDiagnosticDto {
+  code: string;
+  severity: "info" | "warning" | "error";
+  message: string;
+  scopeId?: string | undefined;
+  property?: string | undefined;
+  tag?: string | undefined;
+}
+
+/** HTML/CSS 安全清洗诊断脱敏汇总计数 DTO */
+export interface HtmlDiagnosticSummaryDto {
+  total: number;
+  blockedTotal: number;
+  categories: {
+    blockedTags: number;
+    blockedEventAttrs: number;
+    blockedUrls: number;
+    blockedCss: number;
+    otherBlocked: number;
+  };
+  byCode: Record<string, number>;
+}
+
 /** 预览 HTML 同步响应 DTO */
 export interface PreviewHtmlResponseDto {
   html: string;
@@ -339,6 +363,8 @@ export interface PreviewHtmlResponseDto {
   blockedRequests: number;
   warnings: string[];
   diagnostics: unknown[];
+  htmlDiagnostics?: HtmlDiagnosticDto[] | undefined;
+  htmlDiagnosticsSummary?: HtmlDiagnosticSummaryDto | undefined;
   echartsErrors: string[];
   mermaidErrors: string[];
   timings: Record<string, number>;

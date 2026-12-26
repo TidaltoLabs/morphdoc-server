@@ -6,6 +6,16 @@
 
 - 规划后续扩展里程碑：M07（Markdown 卡片长图、分页截图与整篇批量抽图）、M08（Redis/S3 分布式适配器与 Webhook 回调）。
 
+## [0.9.1] - 2026-12-26
+
+### 新增与升级
+
+- 全部 10 个 `@tidaltolabs/*` 依赖锁步升级至 `markdown-kit@0.9.1`：接入 CommonMark §6.2 CJK 强调修复（`cjkEmphasisPlugin` / `fixCjkEmphasis`，Web 与服务端 PDF/分页渲染 100% 同源一致）、HTML 卡片安全白名单与脱敏诊断汇总（`summarizeHtmlDiagnostics`），以及 Paged.js `.md-html-block` 防跨页与 `details > summary` 4 选择器兼容修复。
+- `@tidaltolabs/morphdoc-server/contracts` 新增 `HtmlDiagnosticDto` 与 `HtmlDiagnosticSummaryDto`，`PreviewHtmlResponseDto` 追加可选 `htmlDiagnostics` / `htmlDiagnosticsSummary`。
+- `POST /api/v1/render/preview-html` 增量返回脱敏后的 `htmlDiagnostics` 与 `htmlDiagnosticsSummary`；`POST /api/v1/render/pdf` 与 `POST /api/v1/render/docx` 增量返回 `X-Html-Diagnostics-Count`、`X-Html-Blocked-Count` 响应头。
+- 扩充 `tests/html-and-docx-mode-e2e.test.ts`：新增 Web/服务端 CJK 同源一致性测试、真实 Chromium 下嵌套 `<details>` 展开与子卡片防跨页腰斩 E2E 测试，以及安全脱敏诊断金丝雀零回显全链路回归（9 文件 / 46 测试全绿）。
+- 同步更新 `src/server.ts` 兜底版本号、`deploy/compose.yaml` 与文档镜像标签至 `0.9.1` / `0.9.1-full`。
+
 ## [0.9.0] - 2026-12-23
 
 ### 新增与升级

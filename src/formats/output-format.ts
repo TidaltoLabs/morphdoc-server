@@ -3,6 +3,7 @@
  * 内置 `pdf`、`preview-html` 与可选 `docx` 格式处理器（DOCX 在缺省 Pandoc 环境下优雅降级）。
  */
 import type {
+  HtmlDiagnosticSummary,
   PagedDocumentPayload,
   PagedDocumentRenderResult,
   RenderedMarkdown
@@ -10,6 +11,7 @@ import type {
 import type { DocxHtmlMode } from "@tidaltolabs/markdown-docx/config";
 
 export type ContentBlockDiagnostic = PagedDocumentRenderResult["diagnostics"][number];
+export type HtmlSanitizeDiagnostic = NonNullable<RenderedMarkdown["htmlDiagnostics"]>[number];
 
 export type BuiltinOutputFormat = "pdf" | "preview-html" | "docx";
 
@@ -46,6 +48,8 @@ export interface OutputArtifact {
   blockedRequests: number;
   warnings: string[];
   diagnostics: ContentBlockDiagnostic[];
+  htmlDiagnostics: HtmlSanitizeDiagnostic[];
+  htmlDiagnosticsSummary: HtmlDiagnosticSummary;
   echartsErrors: string[];
   mermaidErrors: string[];
   timings: Record<string, number>;

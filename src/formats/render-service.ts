@@ -14,6 +14,7 @@ import {
   parseDocumentFrontMatter,
   renderMarkdown,
   shorthandRenderOptionsSchema,
+  summarizeHtmlDiagnostics,
   type PagedDocumentPayload,
   type PagedDocumentRenderResult,
   type PartialExportConfigInput
@@ -545,6 +546,9 @@ export class RenderService {
       blockedRequests,
       warnings: [...prepared.rendered.warnings],
       diagnostics: outcome.result.diagnostics,
+      htmlDiagnostics: [...(prepared.rendered.htmlDiagnostics ?? [])],
+      htmlDiagnosticsSummary:
+        prepared.rendered.htmlDiagnosticsSummary ?? summarizeHtmlDiagnostics([]),
       echartsErrors: outcome.result.echartsErrors,
       mermaidErrors: outcome.result.mermaidErrors,
       timings: {
@@ -596,6 +600,9 @@ export class RenderService {
       blockedRequests,
       warnings: [...prepared.rendered.warnings],
       diagnostics: outcome.diagnostics,
+      htmlDiagnostics: [...(prepared.rendered.htmlDiagnostics ?? [])],
+      htmlDiagnosticsSummary:
+        prepared.rendered.htmlDiagnosticsSummary ?? summarizeHtmlDiagnostics([]),
       echartsErrors: outcome.echartsErrors,
       mermaidErrors: outcome.mermaidErrors,
       timings: { ...outcome.timings }

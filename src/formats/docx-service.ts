@@ -5,6 +5,7 @@
  * - 调用 `@tidaltolabs/markdown-docx/engine` 生成高保真、内嵌受控字体的 `.docx` 二进制。
  */
 import { performance } from "node:perf_hooks";
+import { summarizeHtmlDiagnostics } from "@tidaltolabs/markdown-document";
 import { SHARED_HIGHLIGHT_CSS } from "@tidaltolabs/markdown-document/browser";
 import {
   DOCX_MIME_TYPE,
@@ -287,6 +288,9 @@ export class DocxService {
       blockedRequests,
       warnings: [...media.warnings, ...tokenWarnings],
       diagnostics: [],
+      htmlDiagnostics: [...(prepared.rendered.htmlDiagnostics ?? [])],
+      htmlDiagnosticsSummary:
+        prepared.rendered.htmlDiagnosticsSummary ?? summarizeHtmlDiagnostics([]),
       echartsErrors: media.echartsErrors,
       mermaidErrors: media.mermaidErrors,
       timings: {

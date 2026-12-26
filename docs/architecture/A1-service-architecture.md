@@ -74,5 +74,5 @@ flowchart LR
     Stage -->|"format=png/webp/jpeg"| CdpOut["CDP Page.captureScreenshot<br/>(captureBeyondViewport + scale 超分)"]
 ```
 
-- **底层能力同源（当前基线 `0.9.0`）**：几何规划、安全校验、主题元数据与独立渲染原语下沉至 `@tidaltolabs/markdown-echarts@0.9.0`、`@tidaltolabs/markdown-mermaid@0.9.0` 与 `@tidaltolabs/markdown-document@0.9.0` / `@tidaltolabs/markdown-docx@0.9.0`（含安全 HTML 与方案 C `htmlMode` 分级路由），服务端只负责参数归一化、安全边界校验与 CDP 栅格化交付；并对外提供零重依赖 `/contracts`（含只读白名单、`ASSET_RENDER_PRESETS` 与 `DOCX_HTML_MODES`）与 `/client` 子路径。
+- **底层能力同源（当前基线 `0.9.1`）**：几何规划、安全校验、主题元数据与独立渲染原语下沉至 `@tidaltolabs/markdown-echarts@0.9.1`、`@tidaltolabs/markdown-mermaid@0.9.1` 与 `@tidaltolabs/markdown-document@0.9.1` / `@tidaltolabs/markdown-docx@0.9.1`（含 CJK 强调修复、脱敏诊断汇总、安全 HTML 与方案 C `htmlMode` 分级路由），服务端只负责参数归一化、安全边界校验与 CDP 栅格化交付；并对外提供零重依赖 `/contracts`（含只读白名单、`ASSET_RENDER_PRESETS`、`DOCX_HTML_MODES` 与脱敏诊断 DTO）与 `/client` 子路径。
 - **零浏览器预检**：`/api/v1/validate/{mermaid,echarts}` 直接在 Node 侧调用同源校验器，不申请浏览器槽位。

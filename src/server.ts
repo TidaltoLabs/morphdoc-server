@@ -75,9 +75,9 @@ const packageVersion = (() => {
       ? resolve(__dirname, "../package.json")
       : resolve(__dirname, "../../package.json");
     const parsed = JSON.parse(readFileSync(pkgPath, "utf-8")) as { version?: string };
-    return parsed.version || "0.9.0";
+    return parsed.version || "0.9.1";
   } catch {
-    return "0.9.0";
+    return "0.9.1";
   }
 })();
 
@@ -695,6 +695,8 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       .header("X-Theme-Id", outcome.themeId)
       .header("X-Blocked-Requests", String(outcome.blockedRequests))
       .header("X-Diagnostics-Count", String(outcome.diagnostics.length))
+      .header("X-Html-Diagnostics-Count", String(outcome.htmlDiagnosticsSummary.total))
+      .header("X-Html-Blocked-Count", String(outcome.htmlDiagnosticsSummary.blockedTotal))
       .header("X-Echarts-Error-Count", String(outcome.echartsErrors.length))
       .header("X-Mermaid-Error-Count", String(outcome.mermaidErrors.length))
       .send(outcome.data);
@@ -729,6 +731,8 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       .header("X-Theme-Id", outcome.themeId)
       .header("X-Blocked-Requests", String(outcome.blockedRequests))
       .header("X-Docx-Warning-Count", String(outcome.warnings.length))
+      .header("X-Html-Diagnostics-Count", String(outcome.htmlDiagnosticsSummary.total))
+      .header("X-Html-Blocked-Count", String(outcome.htmlDiagnosticsSummary.blockedTotal))
       .header("X-Echarts-Error-Count", String(outcome.echartsErrors.length))
       .header("X-Mermaid-Error-Count", String(outcome.mermaidErrors.length))
       .send(outcome.data);
@@ -758,6 +762,8 @@ export function createMorphdocServer(deps: ServerDependencies): CreatedServer {
       blockedRequests: outcome.blockedRequests,
       warnings: outcome.warnings,
       diagnostics: outcome.diagnostics,
+      htmlDiagnostics: outcome.htmlDiagnostics,
+      htmlDiagnosticsSummary: outcome.htmlDiagnosticsSummary,
       echartsErrors: outcome.echartsErrors,
       mermaidErrors: outcome.mermaidErrors,
       timings: outcome.timings

@@ -6,6 +6,10 @@ import { execFileSync } from "node:child_process";
 import { unzipSync, zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  renderMarkdown,
+  type HtmlDiagnosticSummary
+} from "@tidaltolabs/markdown-document";
+import {
   DOCX_MIME_TYPE,
   DOCX_PANDOC_VERSION,
   type DocxHtmlMode
@@ -345,6 +349,232 @@ describe("v0.9.0 安全 HTML、SSRF 防护与 DOCX htmlMode 全链路测试", ()
     const preview = (await previewResp.json()) as { html: string };
     expect(preview.html).toContain('data-md-html-root="true"');
     expect(preview.html).not.toMatch(/<details[^>]*\sopen(?:="")?>/u);
+  });
+
+  it("Web 与服务端 CJK 强调修复同源一致，负例零误改，且导出 PDF 成功", async () => {
+    const cjkCases = [
+      "**建议关注优先级：**① 重点人群",
+      "**提示：**1. 建议复查",
+      "**结论（2025年）：**超重率下降",
+      "*备注：*①",
+      "**指标（口径）：**数值",
+      "结论**（测试）**①",
+      "```md\n**标题：**①\n```",
+      "`**标题：**①`",
+      "```html preview\n<p>**标题：**①</p>\n```",
+      '<span title="**a：**1">属性负例</span>',
+      "数学 $x = **a：**1 + y$。",
+      "链接 https://example.com/**a：**1"
+    ].join("\n\n");
+
+    const webRendered = renderMarkdown(cjkCases);
+    const docResp = await fetch(`${baseUrl}/api/v1/render/document`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: cjkCases })
+    });
+    expect(docResp.status).toBe(200);
+    const doc = (await docResp.json()) as { bodyHtml: string };
+    expect(doc.bodyHtml).toBe(webRendered.bodyHtml);
+    expect(doc.bodyHtml).toContain("<strong>建议关注优先级：</strong>① 重点人群");
+    expect(doc.bodyHtml).toContain("<strong>提示：</strong>1. 建议复查");
+    expect(doc.bodyHtml).toContain("<strong>结论（2025年）：</strong>超重率下降");
+    expect(doc.bodyHtml).toContain("<em>备注：</em>①");
+    expect(doc.bodyHtml).toContain("<strong>指标（口径）：</strong>数值");
+    expect(doc.bodyHtml).toContain("结论<strong>（测试）</strong>①");
+    expect(doc.bodyHtml).toContain("<code>**标题：**①</code>");
+    expect(doc.bodyHtml).toContain("<p>**标题：**①</p>");
+    expect(doc.bodyHtml).toContain('title="**a：**1"');
+    expect(doc.bodyHtml).not.toContain("<strong>标题：</strong>");
+    expect(doc.bodyHtml).not.toContain("\u200b");
+
+    const previewResp = await fetch(`${baseUrl}/api/v1/render/preview-html`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: cjkCases, theme: "typora-github" })
+    });
+    expect(previewResp.status).toBe(200);
+    const preview = (await previewResp.json()) as { html: string };
+    expect(preview.html).toMatch(/<strong\b[^>]*>建议关注优先级：<\/strong>① 重点人群/u);
+    expect(preview.html).toMatch(/<strong\b[^>]*>结论（2025年）：<\/strong>超重率下降/u);
+    expect(preview.html).toMatch(/<em\b[^>]*>备注：<\/em>①/u);
+    expect(preview.html).toContain('title="**a：**1"');
+    expect(preview.html).not.toMatch(/<strong\b[^>]*>标题：<\/strong>/u);
+
+    const pdfResp = await fetch(`${baseUrl}/api/v1/render/pdf`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: cjkCases, theme: "typora-github" })
+    });
+    expect(pdfResp.status).toBe(200);
+    expect(Buffer.from(await pdfResp.arrayBuffer()).subarray(0, 5).toString("ascii")).toBe("%PDF-");
+  });
+
+  it("嵌套 details 在 expand-all 下展开保真且内部子卡片不跨页腰斩（真实 Chromium 分页 E2E）", async () => {
+    const filler = Array.from(
+      { length: 7 },
+      (_, idx) => `## 前置章节 ${idx + 1}\n\n${"用于推进至页面底部边界，触发真实跨页分页与卡片保护验证。".repeat(3)}`
+    ).join("\n\n");
+    const cards = Array.from({ length: 5 }, (_, idx) => [
+      "```html preview",
+      "<style>",
+      `.grid-${idx + 1} { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }`,
+      `.sub-card-${idx + 1} { padding: 16px; min-height: 180px; border-radius: 10px; background-image: linear-gradient(135deg, #1f5463, #2c7a7b); color: #ffffff; break-inside: avoid; page-break-inside: avoid; }`,
+      "</style>",
+      `<div class="grid-${idx + 1}" id="card-${idx + 1}">`,
+      `  <div class="sub-card-${idx + 1}"><strong>卡片 ${idx + 1} 左：</strong>① 指标达标</div>`,
+      `  <div class="sub-card-${idx + 1}"><strong>卡片 ${idx + 1} 右：</strong>1. 建议持续跟踪</div>`,
+      "</div>",
+      "```"
+    ].join("\n")).join("\n\n");
+
+    const markdown = [
+      "# 嵌套折叠与子卡片防腰斩 E2E",
+      "",
+      filler,
+      "",
+      "<details>",
+      "  <summary>外层技术附录（展开态）</summary>",
+      "  <details>",
+      "    <summary>内层子卡片组（嵌套展开）</summary>",
+      "",
+      cards,
+      "",
+      "  </details>",
+      "</details>"
+    ].join("\n");
+
+    const previewResp = await fetch(`${baseUrl}/api/v1/render/preview-html`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        markdown,
+        theme: "typora-github",
+        detailsMode: "expand-all"
+      })
+    });
+    expect(previewResp.status).toBe(200);
+    const preview = (await previewResp.json()) as { html: string; pageCount: number };
+    expect(preview.pageCount).toBeGreaterThanOrEqual(2);
+    // 所有内外层 details 均带 open 属性（不丢失）
+    const detailsTags = preview.html.match(/<details\b[^>]*>/giu) ?? [];
+    expect(detailsTags.length).toBeGreaterThanOrEqual(2);
+    for (const tag of detailsTags) {
+      expect(tag).toMatch(/\sopen(?:="")?(?:[\s>])/iu);
+    }
+
+    // 按页切分，校验每张子卡片仅出现在唯一一页中（严禁跨页腰斩重复拆分）
+    const pageSegments = preview.html.split('<div class="pagedjs_page ').slice(1);
+    expect(pageSegments.length).toBeGreaterThanOrEqual(2);
+    for (let cardNum = 1; cardNum <= 5; cardNum += 1) {
+      const marker = `id="card-${cardNum}"`;
+      const hitPages = pageSegments.filter((seg) => seg.includes(marker));
+      expect(hitPages.length).toBe(1);
+      expect(preview.html).not.toMatch(
+        new RegExp(`data-split-from="[^"]*"[^>]*id="card-${cardNum}"`, "iu")
+      );
+      expect(preview.html).not.toMatch(
+        new RegExp(`id="card-${cardNum}"[^>]*data-split-to=`, "iu")
+      );
+    }
+
+    // PDF 导出同步通过（默认 expand-all）
+    const pdfResp = await fetch(`${baseUrl}/api/v1/render/pdf`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown, theme: "typora-github" })
+    });
+    expect(pdfResp.status).toBe(200);
+    expect(pdfResp.headers.get("x-echarts-error-count")).toBe("0");
+    expect(pdfResp.headers.get("x-mermaid-error-count")).toBe("0");
+    expect(Number(pdfResp.headers.get("x-page-count"))).toBeGreaterThanOrEqual(2);
+    expect(Buffer.from(await pdfResp.arrayBuffer()).subarray(0, 5).toString("ascii")).toBe("%PDF-");
+  });
+
+  it("安全脱敏诊断全链路回归：document / preview-html / pdf 返回结构化计数且零回显金丝雀原文", async () => {
+    const canaries = [
+      "CANARY_SCRIPT_SRV_1001",
+      "oncanary_srv_attr_1002",
+      "CANARY_JS_SRV_1003",
+      "https://canary-css-url-1004.invalid/x.css",
+      "--canary-css-var-1005"
+    ];
+    const attackMd = [
+      "# 安全诊断回归",
+      "",
+      `<script>window.leak="${canaries[0]}";</script>`,
+      `<p ${canaries[1]}="alert(1)">保留文本</p>`,
+      `<a href="javascript:${canaries[2]}">坏链</a>`,
+      "",
+      "```html preview",
+      "<style>",
+      `@import url('${canaries[3]}');`,
+      `.bad { position: fixed; z-index: 99999; ${canaries[4]}: red; width: expression(alert(1)); }`,
+      "</style>",
+      '<div class="bad">卡片正文</div>',
+      "```"
+    ].join("\n");
+
+    const docResp = await fetch(`${baseUrl}/api/v1/render/document`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: attackMd })
+    });
+    expect(docResp.status).toBe(200);
+    const doc = (await docResp.json()) as {
+      bodyHtml: string;
+      htmlDiagnostics: unknown[];
+      htmlDiagnosticsSummary: HtmlDiagnosticSummary;
+    };
+
+    const previewResp = await fetch(`${baseUrl}/api/v1/render/preview-html`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: attackMd, theme: "typora-github" })
+    });
+    expect(previewResp.status).toBe(200);
+    const preview = (await previewResp.json()) as {
+      html: string;
+      htmlDiagnostics: unknown[];
+      htmlDiagnosticsSummary: HtmlDiagnosticSummary;
+    };
+
+    const pdfResp = await fetch(`${baseUrl}/api/v1/render/pdf`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: attackMd, theme: "typora-github" })
+    });
+    expect(pdfResp.status).toBe(200);
+
+    for (const summary of [doc.htmlDiagnosticsSummary, preview.htmlDiagnosticsSummary]) {
+      const cat = summary.categories;
+      expect(cat.blockedTags).toBeGreaterThanOrEqual(1);
+      expect(cat.blockedEventAttrs).toBeGreaterThanOrEqual(1);
+      expect(cat.blockedUrls).toBeGreaterThanOrEqual(1);
+      expect(cat.blockedCss).toBeGreaterThanOrEqual(4);
+      expect(summary.blockedTotal).toBe(
+        cat.blockedTags +
+          cat.blockedEventAttrs +
+          cat.blockedUrls +
+          cat.blockedCss +
+          cat.otherBlocked
+      );
+    }
+    expect(Number(pdfResp.headers.get("x-html-blocked-count"))).toBe(
+      doc.htmlDiagnosticsSummary.blockedTotal
+    );
+    expect(Number(pdfResp.headers.get("x-html-diagnostics-count"))).toBe(
+      doc.htmlDiagnosticsSummary.total
+    );
+
+    const serializedDocDiag = JSON.stringify(doc.htmlDiagnostics);
+    const serializedPreviewDiag = JSON.stringify(preview.htmlDiagnostics);
+    for (const secret of canaries) {
+      expect(doc.bodyHtml).not.toContain(secret);
+      expect(preview.html).not.toContain(secret);
+      expect(serializedDocDiag).not.toContain(secret);
+      expect(serializedPreviewDiag).not.toContain(secret);
+    }
   });
 
   it("DOCX htmlMode 三模式矩阵、rawHtml=off 降级、伪造围栏防御与异步任务链路", async () => {
